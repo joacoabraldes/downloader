@@ -61,8 +61,15 @@ def leer_dta(contenido: bytes) -> pd.DataFrame:
     """Lee sólo las columnas que se usan, con los códigos numéricos (sin etiquetas Stata)."""
     df = pd.read_stata(io.BytesIO(contenido), columns=_columnas(),
                        convert_categoricals=False)
-    # `ola` viene como fecha de Stata (%tm); se normaliza al primer día del mes.
-    df[COL_OLA] = pd.to_datetime(df[COL_OLA]).dt.to_period("M").dt.to_timestamp().dt.date
+    # `ola` es un mes de Stata (meses desde 1960-01). Hasta sep-2026 venía con formato %tm y
+    # pandas lo convertía a fecha; en oct-2026 UTDT lo publicó como %9.0g y llega como entero.
+    # Pasarle ese entero a to_datetime lo toma como nanosegundos (todo cae en 1970-01).
+    # Ordinal mensual de pandas cuenta desde 1970-01: Stata - 120.
+    if pd.api.types.is_numeric_dtype(df[COL_OLA]):
+        meses = pd.PeriodIndex.from_ordinals(df[COL_OLA].astype("int64") - 120, freq="M")
+    else:
+        meses = pd.DatetimeIndex(df[COL_OLA]).to_period("M")
+    df[COL_OLA] = meses.to_timestamp().date
     return df
 
 

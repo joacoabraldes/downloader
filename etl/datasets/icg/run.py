@@ -28,6 +28,11 @@ entre las dos publicaciones de UTDT, estables entre corridas. Por eso:
   - que el .dta no traiga el último mes de la planilla también es `rep.error` (las dos se
     suben juntas; si no, las aperturas quedarían un mes atrás sin que nadie se entere).
 
+En cualquiera de esos dos casos las aperturas NO se cargan: un .dta que no reproduce el
+último mes no es confiable para ningún mes (oct-2026: un cambio de formato de `ola` mandó
+todo a 1970-01 y el control lo vio, pero las 16 filas basura se cargaron igual). La serie
+principal sí se carga. Sin planilla en la corrida no hay control y se carga como antes.
+
 No hay `load_history`: la planilla y el .dta SON el histórico completo (2001-11 →), así que
 la primera corrida carga todo y las siguientes sólo agregan el mes nuevo.
 
@@ -107,8 +112,12 @@ def _principal(conn, rep, args, vigentes) -> dict[dt.date, float] | None:
     return datos
 
 
-def _controlar(rep, planilla: dict[dt.date, float], total: dict[dt.date, float]) -> None:
-    """ICG total de los microdatos vs. la planilla (ver docstring del módulo)."""
+def _controlar(rep, planilla: dict[dt.date, float], total: dict[dt.date, float]) -> bool:
+    """ICG total de los microdatos vs. la planilla (ver docstring del módulo).
+
+    Devuelve False si el último mes de la planilla falta o no coincide: el .dta no es
+    confiable y las aperturas no se cargan.
+    """
     ultimo = max(planilla)
     if ultimo not in total:
         rep.error(f"microdatos: el .dta no trae {ultimo:%Y-%m}, que la planilla ya publicó")
@@ -123,6 +132,7 @@ def _controlar(rep, planilla: dict[dt.date, float], total: dict[dt.date, float])
     rep.info(f"control microdatos vs planilla: {comparados - len(difs)}/{comparados} meses "
              f"dentro de ±{config.TOLERANCIA_CONTROL}"
              + (f"; diferencias históricas: {detalle}" if viejos else ""))
+    return ultimo in total and ultimo not in difs
 
 
 def _aperturas(conn, rep, args, vigentes, planilla: dict[dt.date, float] | None) -> None:
@@ -141,7 +151,9 @@ def _aperturas(conn, rep, args, vigentes, planilla: dict[dt.date, float] | None)
         rep.info(f"microdatos: celdas con menos de {config.MIN_CASOS} casos, no se cargan: "
                  f"{detalle}")
     if planilla:
-        _controlar(rep, planilla, m.total)
+        if not _controlar(rep, planilla, m.total):
+            rep.info("microdatos: control fallido, las aperturas NO se cargan en esta corrida")
+            return
     else:
         rep.info("control microdatos vs planilla: omitido (no hay planilla en esta corrida)")
     for serie in config.APERTURAS:
