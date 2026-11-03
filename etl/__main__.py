@@ -43,15 +43,31 @@ def _correr(modulo: str, rest, *, dataset: str, comando: str) -> None:
     El `finally` cubre los tres finales posibles: corrida normal, corrida con fallas
     registradas, y excepción no capturada. Si no se registrara en el último caso, un ETL que
     revienta seria justo el que no deja rastro, que es el que mas importa ver.
+
+    Excepción: `SystemExit` con código 0 o None (`--help`, salida limpia antes de hacer nada) se
+    propaga SIN registrar falla ni fila de control. Antes, un `--help` dejaba una fila 'falla'
+    (SystemExit(0)) en etl_control_ejecucion de la base de producción. Si ya había fallas
+    registradas, la salida no es limpia: se registra la fila y se vuelve normalmente para que
+    `_exit_on_failures` salga con 1 y dispare el mail.
     """
     inicio = dt.datetime.now(dt.timezone.utc)
+    registrar = True
     try:
         importlib.import_module(modulo).main(rest)
-    except BaseException as e:  # incluye SystemExit y KeyboardInterrupt
+    except SystemExit as e:
+        if e.code in (0, None):
+            if report.failures():
+                return
+            registrar = False
+        else:
+            report.record_failure(f"{dataset} / {comando}: excepción no capturada: {e!r}")
+        raise
+    except BaseException as e:  # incluye KeyboardInterrupt
         report.record_failure(f"{dataset} / {comando}: excepción no capturada: {e!r}")
         raise
     finally:
-        control.registrar(dataset=dataset, comando=comando, inicio=inicio)
+        if registrar:
+            control.registrar(dataset=dataset, comando=comando, inicio=inicio)
 
 
 def _exit_on_failures() -> None:
