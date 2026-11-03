@@ -2,10 +2,17 @@
 
 TRES fuentes, con prioridad explícita:
 
-  1. Cuadros del INDEC — PRIMARIA para las series que listan esas configs. Publican antes que la
-     API, y en comercio exterior además traen la versión revisada que la API no tiene.
-       - CSV (`source_csv.py`, `config.SERIES_CSV`): las 5 del índice de salarios.
+  1. Cuadros del organismo — PRIMARIA para las series que listan esas configs. Publican antes
+     que la API, y en comercio exterior además traen la versión revisada que la API no tiene.
+       - API REST del INDEC (`source_indec_api.py`, `config.SERIES_INDEC_API`): ipc_nacional.
+         Necesita `INDEC_API_TOKEN`; sin él se saltea (aviso, no falla). Va ANTES que el CSV:
+         si la API del INDEC cubrió la serie, el CSV sólo suma los meses posteriores al último
+         de la API (`despues_de` en `_cargar_cuadros`, con aviso); si no la cubrió, el CSV la
+         trae entera. En los dos casos no pisa los meses que la API ya escribió (`no_pisar`).
+       - CSV (`source_csv.py`, `config.SERIES_CSV`): las 5 del índice de salarios e ipc_nacional.
        - XLS (`source_xls.py`, `config.SERIES_XLS`): expo_total, impo_total y saldo_total.
+       - PDF (`source_pdf.py`, `config.SERIES_PDF`): ripte, de la Secretaría de Trabajo (la API
+         vació esa serie en oct-2026).
   2. API de series de tiempo (`source.py`, `config.SERIES_META`) — primaria para todo el resto y
      RESPALDO de las anteriores: cubre una serie del grupo 1 sólo si su cuadro no estuvo, y aun
      así NO pisa los meses que ya escribió el cuadro (ver `del_cuadro` en `main`).
@@ -15,8 +22,12 @@ las series que los cuadros ya cubrieron. `etl_datos_gob_actual` desempata por `i
 no tiene un CASE de precedencia por fuente, así que si las dos escribieran el mismo mes el ganador
 dependería del orden de ejecución. La columna `fuente` deja registrado por cuál entró cada fila.
 
+FUENTE VACÍA. Si una fuente responde bien pero sin un solo dato de una serie que la base ya
+tiene, es FALLA de la corrida (`_fuente_vacia`), no `no_publicado`: una serie mensual no deja de
+existir. Sólo una serie sin historia, o un `--desde` que filtró todo, queda en `no_publicado`.
+
 ESTADO de la serie observada:
-  - 'definitivo'  el CSV, la API y los meses SIN marca de la planilla XLS.
+  - 'definitivo'  la API del INDEC, el CSV, la API y los meses SIN marca de la planilla XLS.
   - 'provisorio'  los meses que la planilla XLS marca como provisorios ('*' en el año) o
                   estimados ('e' en el mes). Ver `cargar_xls`.
 `insert_if_changed` absorbe las revisiones de los organismos.
@@ -49,7 +60,7 @@ import requests
 from psycopg2.extras import Json
 
 from etl.core import db, desest_params, report, seasonal
-from . import config, source, source_csv, source_xls
+from . import config, source, source_csv, source_indec_api, source_pdf, source_xls
 
 
 def _mes(texto: str) -> dt.date:
@@ -101,23 +112,75 @@ def sincronizar_dimension(conn) -> None:
     conn.commit()
 
 
-def cargar_csv(conn, rep, series, *, desde=None, force=False) -> set[str]:
-    """Carga los cuadros CSV del INDEC (`config.SERIES_CSV`), fuente PRIMARIA de esas series.
+def _series_con_historia(conn, series) -> set[str]:
+    """Series que YA tienen al menos un dato observado en la base (cualquier estado menos desest)."""
+    with conn.cursor() as cur:
+        cur.execute(f"select distinct serie from {config.TABLE} "
+                    f"where serie = any(%s) and estado <> 'desestacionalizado'", (list(series),))
+        return {r[0] for r in cur.fetchall()}
 
-    Devuelve el conjunto de series que quedaron cubiertas. Las que NO estén ahí las tiene que
-    cubrir la API, que para estas series es el respaldo.
+
+def _fuente_vacia(rep, serie: str, origen: str, con_historia: set[str]) -> None:
+    """La fuente respondió bien pero no trajo NI UN dato de la serie (antes de aplicar `--desde`).
+
+    Si la serie nunca tuvo datos, es legítimo: todavía no se publicó, `no_publicado`.
+
+    Si ya tenía historia, NO lo es: una serie mensual no deja de existir, la vació la fuente. Es
+    lo que pasó con `ripte` (158.1_REPTE_0_0_5) en oct-2026: la API empezó a devolver
+    `{"data": [], "count": 0}`, esto lo contaba como `no_publicado`, la corrida salía verde y
+    la serie se fue poniendo vieja sin que nadie se enterara hasta que saltó la frescura. Ahora es
+    FALLA de la corrida: queda en `etl_control_ejecucion.fallas`, el exit code sale != 0 y el cron
+    manda el mail el mismo día.
+    """
+    if serie in con_historia:
+        rep.note(serie, f"ERROR {origen} vino VACÍA y la base ya tiene historia de la serie: la "
+                        f"fuente la vació o cambió de formato", status="saltado", failure=True)
+    else:
+        rep.note(serie, f"{origen} sin datos", status="no_publicado")
+
+
+def _cargar_cuadros(conn, rep, series, cuadros: dict, leer, tipo: str, *, con_historia,
+                    desde=None, force=False, no_pisar=frozenset(), despues_de=None,
+                    ultimos=None, describir_error=str,
+                    respaldo="a la API de respaldo") -> set[str]:
+    """Carga cuadros primarios de valor único por mes (CSV del INDEC, PDF de Trabajo).
+
+    `leer(cuadro)` devuelve ({serie: [(mes, valor)]}, descartes[, url_efectiva]). Devuelve el
+    conjunto de series que quedaron cubiertas. Las que NO estén ahí las tiene que cubrir la API,
+    que para estas series es el respaldo.
 
     Un cuadro que se cae NO aborta la corrida: se avisa y esas series vuelven al carril de la
     API. Perder dos meses de adelanto es mucho mejor que quedarse sin serie, y el dato de la API
-    es el mismo número (ver la medición en config.SERIES_CSV).
+    es el mismo número (ver las mediciones en config.SERIES_CSV / SERIES_PDF).
+
+    `no_pisar`: (serie, mes) que este cuadro NO escribe porque la fila vigente ya viene de una
+    fuente de más prioridad. Es el caso del CSV del IPC cuando hace de respaldo de la API del
+    INDEC: sin esto, con la API caída un día, el CSV reescribiría con 3 decimales los meses que
+    la API trae con 4 (2024-04..11, difieren 0,0005), y al día siguiente la API los volvería a
+    escribir. El respaldo trae los meses que falten, no revierte a la primaria. Si todos los
+    meses están protegidos, la serie igual queda cubierta: la base ya la tiene completa.
+
+    `despues_de`: {serie: mes} de las series que ya cubrió una fuente de más prioridad. De esas
+    el cuadro sólo escribe los meses POSTERIORES a `mes` (el último que trajo la otra fuente), y
+    avisa cuando los hay: la otra fuente va atrasada. Es el CSV del IPC detrás de la API del
+    INDEC, que está en BETA y puede quedarse un mes atrás del CSV. `no_pisar` sigue valiendo.
+
+    `ultimos`: si se pasa un dict, se llena con {serie: último mes que trajo la fuente}, antes de
+    filtrar por `desde`. Es lo que `main` le pasa al CSV como `despues_de`.
+
+    `describir_error(e)`: texto del error de un cuadro caído para el log y la base. La API del
+    INDEC pasa uno que no incluye el token (`source_indec_api.describir_error`).
+
+    `respaldo` es sólo el texto del aviso: a qué fuente caen las series si este cuadro se cae.
     """
+    despues_de = despues_de or {}
     cubiertas: set[str] = set()
-    for nombre, cuadro in config.SERIES_CSV.items():
+    for nombre, cuadro in cuadros.items():
         pedidas = {s for s in cuadro["columnas"].values() if s in series}
         if not pedidas:
             continue
         try:
-            por_serie, descartes = source_csv.get_cuadro(cuadro["url"], cuadro["columnas"])
+            por_serie, descartes, *efectiva = leer(cuadro)
         except (requests.RequestException, ValueError) as e:
             # FALLA de la corrida, no un aviso suelto. Antes esto era `rep.info`, que sólo
             # imprime: la caída no llegaba a `etl_control_ejecucion.fallas` ni al exit code, y el
@@ -130,20 +193,53 @@ def cargar_csv(conn, rep, series, *, desde=None, force=False) -> set[str]:
             # dataset cargue parcialmente.
             #
             # El except es ACOTADO a propósito: `requests.RequestException` (red/HTTP) y el
-            # `ValueError` que levanta `get_cuadro` ante formato inesperado. Un TypeError o un
+            # `ValueError` que levantan los parsers ante formato inesperado. Un TypeError o un
             # KeyError son bugs NUESTROS y tienen que tumbar la corrida con su traceback, no
             # disfrazarse de "el INDEC estaba caído".
-            rep.error(f"cuadro '{nombre}' no disponible ({e}); "
-                      f"caen a la API de respaldo: {', '.join(sorted(pedidas))}")
+            caen = sorted(pedidas - despues_de.keys())
+            ya = sorted(pedidas & despues_de.keys())
+            rep.error(f"cuadro '{nombre}' no disponible ({describir_error(e)})"
+                      + (f"; caen {respaldo}: {', '.join(caen)}" if caen else "")
+                      + (f"; ya cubiertas por una fuente de más prioridad: {', '.join(ya)}"
+                         if ya else ""))
             continue
+        if efectiva:
+            rep.info(f"{tipo}/{nombre}: {efectiva[0]}")
         for d in descartes:
-            rep.info(f"csv/{nombre}: descartado -> {d}")
+            rep.info(f"{tipo}/{nombre}: descartado -> {d}")
         for serie in sorted(pedidas):
             filas = por_serie.get(serie) or []
+            if not filas:
+                # Columna vacía: la serie cae a la API, pero si ya tenía historia es falla.
+                _fuente_vacia(rep, serie, f"cuadro '{nombre}'", con_historia)
+                continue
+            if ultimos is not None:
+                ultimos[serie] = filas[-1][0]
+            if serie in despues_de:
+                corte = despues_de[serie]
+                filas = [(f, v) for f, v in filas if f > corte]
+                if not filas:
+                    # Cubierta por la otra fuente y este cuadro no va adelante: nada que hacer.
+                    cubiertas.add(serie)
+                    continue
+                # No es falla: el dato que hay es válido, sólo que la otra fuente va atrasada.
+                rep.info(f"AVISO {serie}: {tipo} va adelantado a la fuente de más prioridad "
+                         f"(que llega a {corte:%Y-%m}); se suman {filas[0][0]:%Y-%m}.."
+                         f"{filas[-1][0]:%Y-%m} desde el {tipo}")
             if desde:
                 filas = [(f, v) for f, v in filas if f >= desde]
             if not filas:
-                rep.note(serie, f"cuadro '{nombre}' sin datos", status="no_publicado")
+                rep.note(serie, f"cuadro '{nombre}' sin datos desde {desde:%Y-%m}",
+                         status="no_publicado")
+                continue
+            antes = len(filas)
+            filas = [(f, v) for f, v in filas if (serie, f) not in no_pisar]
+            if antes != len(filas):
+                rep.info(f"{serie}: {tipo} sin tocar {antes - len(filas)} meses que ya trae "
+                         f"una fuente de más prioridad")
+            if not filas:
+                rep.note(serie, f"cuadro '{nombre}' no trae ningún mes nuevo", status="sin_cambios")
+                cubiertas.add(serie)
                 continue
             for fecha, valor in filas:
                 rep.tally(db.insert_if_changed(
@@ -155,8 +251,59 @@ def cargar_csv(conn, rep, series, *, desde=None, force=False) -> set[str]:
             cubiertas.add(serie)
             rep.info(f"{serie:24} {len(filas):>4} meses  "
                      f"{filas[0][0]:%Y-%m}..{filas[-1][0]:%Y-%m}  ult={filas[-1][1]:g}  "
-                     f"[csv INDEC]")
+                     f"[{tipo}]")
     return cubiertas
+
+
+def cargar_indec_api(conn, rep, series, *, con_historia=frozenset(), desde=None,
+                     force=False, ultimos=None) -> set[str]:
+    """API REST del INDEC (`config.SERIES_INDEC_API`): hoy, ipc_nacional.
+
+    Sin `INDEC_API_TOKEN` en el entorno se saltea con un aviso y NO es falla: la serie sale del
+    CSV, como antes de que existiera esta fuente. Con token, cualquier error (HTTP, forma de la
+    respuesta, base) sí es falla de la corrida, igual que un cuadro caído, y la serie cae al CSV.
+    Un token mal formado (espacios o caracteres de control en el medio) también es falla.
+
+    Los errores de esta fuente NUNCA se interpolan crudos: pasan por
+    `source_indec_api.describir_error`, que no incluye el token.
+    """
+    pedidas = sorted(s for s in config.INDEC_API_POR_SERIE if s in series)
+    if not pedidas:
+        return set()
+    try:
+        tok = source_indec_api.token()
+    except ValueError as e:   # el mensaje no trae el valor del token
+        rep.error(f"api INDEC: {e}; caen al CSV del INDEC: {', '.join(pedidas)}")
+        return set()
+    if not tok:
+        rep.info(f"api INDEC: sin {source_indec_api.ENV_TOKEN} en el entorno, se saltea; "
+                 f"caen al CSV del INDEC: {', '.join(pedidas)}")
+        return set()
+    return _cargar_cuadros(conn, rep, series, config.SERIES_INDEC_API,
+                           source_indec_api.get_cuadro, "api INDEC", con_historia=con_historia,
+                           desde=desde, force=force, ultimos=ultimos,
+                           describir_error=source_indec_api.describir_error,
+                           respaldo="al CSV del INDEC de respaldo")
+
+
+def cargar_csv(conn, rep, series, *, con_historia=frozenset(), desde=None,
+               force=False, no_pisar=frozenset(), despues_de=None) -> set[str]:
+    """Cuadros CSV del INDEC (`config.SERIES_CSV`): índice de salarios e IPC nacional."""
+    return _cargar_cuadros(conn, rep, series, config.SERIES_CSV, source_csv.leer_cuadro,
+                           "csv INDEC", con_historia=con_historia, desde=desde, force=force,
+                           no_pisar=no_pisar, despues_de=despues_de)
+
+
+def cargar_pdf(conn, rep, series, *, con_historia=frozenset(), desde=None,
+               force=False) -> set[str]:
+    """Publicaciones PDF (`config.SERIES_PDF`): el RIPTE de la Secretaría de Trabajo.
+
+    En la base, `fuente` es la página de la publicación (fija) y no el PDF, que cambia de nombre
+    todos los meses: así `CUADRO_POR_SERIE` sigue reconociendo las filas del cuadro. La URL del
+    PDF leído queda en el log.
+    """
+    return _cargar_cuadros(conn, rep, series, config.SERIES_PDF, source_pdf.get_cuadro,
+                           "pdf Trabajo", con_historia=con_historia, desde=desde, force=force)
 
 
 def _actual_por_mes(conn, series) -> dict[tuple[str, dt.date], tuple[str | None, str | None]]:
@@ -167,10 +314,11 @@ def _actual_por_mes(conn, series) -> dict[tuple[str, dt.date], tuple[str | None,
         return {(s, d): (e, f) for s, d, e, f in cur.fetchall()}
 
 
-def cargar_xls(conn, rep, series, *, desde=None, force=False) -> set[str]:
+def cargar_xls(conn, rep, series, *, con_historia=frozenset(), desde=None,
+               force=False) -> set[str]:
     """Carga las planillas .xls del INDEC (`config.SERIES_XLS`), fuente PRIMARIA de esas series.
 
-    Mismo contrato que `cargar_csv`: devuelve las series cubiertas, y una planilla caída es
+    Mismo contrato que `_cargar_cuadros`: devuelve las series cubiertas, y una planilla caída es
     `rep.error` (falla de la corrida) y esas series caen a la API de respaldo.
 
     ESTADO. La planilla marca sus meses: '*' en la celda del año (todo el año provisorio; hoy
@@ -215,7 +363,7 @@ def cargar_xls(conn, rep, series, *, desde=None, force=False) -> set[str]:
                 raise ValueError(f"trae hasta {trae}, pero la base ya tiene hasta {ya_cargado} "
                                  f"de esta misma planilla (¿versión vieja en caché?)")
         except (requests.RequestException, ValueError) as e:
-            # Mismo criterio y mismo except acotado que `cargar_csv`: falla de la corrida, y las
+            # Mismo criterio y mismo except acotado que `_cargar_cuadros`: falla de la corrida, y las
             # series caen a la API. Un bug nuestro (TypeError, KeyError) tiene que tumbar la
             # corrida con su traceback.
             rep.error(f"planilla '{nombre}' no disponible ({e}); "
@@ -225,10 +373,14 @@ def cargar_xls(conn, rep, series, *, desde=None, force=False) -> set[str]:
             rep.info(f"xls/{nombre}: descartado -> {d}")
         for serie in sorted(pedidas):
             filas = por_serie.get(serie) or []
+            if not filas:
+                _fuente_vacia(rep, serie, f"planilla '{nombre}'", con_historia)
+                continue
             if desde:
                 filas = [(f, v, e) for f, v, e in filas if f >= desde]
             if not filas:
-                rep.note(serie, f"planilla '{nombre}' sin datos", status="no_publicado")
+                rep.note(serie, f"planilla '{nombre}' sin datos desde {desde:%Y-%m}",
+                         status="no_publicado")
                 continue
             for fecha, valor, estado in filas:
                 previo = vigente.get((serie, fecha))
@@ -339,8 +491,25 @@ def main(argv=None) -> None:
         # API, y así la prioridad queda decidida por quién ESCRIBE y no por quién escribió último. `etl_datos_gob_actual` desempata por `ingested_at desc`
         # y no tiene un CASE de precedencia por fuente: si las dos escribieran el mismo mes, el
         # ganador dependería del orden de ejecución, que es exactamente lo que no queremos.
-        cubiertas = cargar_csv(conn, rep, series, desde=args.desde, force=args.force)
-        cubiertas |= cargar_xls(conn, rep, series, desde=args.desde, force=args.force)
+        con_historia = _series_con_historia(conn, series)
+        kw = dict(con_historia=con_historia, desde=args.desde, force=args.force)
+        # La API del INDEC va antes que todo. El CSV corre igual para sus series, pero:
+        #  - de las que la API cubrió, sólo suma los meses POSTERIORES al último de la API (la
+        #    API está en BETA y puede quedar atrás del CSV; sin esto, el mes nuevo no entraba y
+        #    la corrida salía verde), con un AVISO cuando pasa;
+        #  - de las que no cubrió, trae todo como respaldo;
+        #  - en los dos casos, no pisa los meses que la API del INDEC ya dejó vigentes.
+        ultimos_indec_api: dict[str, dt.date] = {}
+        cubiertas = cargar_indec_api(conn, rep, series, ultimos=ultimos_indec_api, **kw)
+        despues_de = {s: ultimos_indec_api[s] for s in cubiertas}
+        de_indec_api = [s for s in series if s in config.INDEC_API_POR_SERIE]
+        urls_indec_api = {c["url"] for c in config.SERIES_INDEC_API.values()}
+        no_pisar = {k for k, (_, fuente) in _actual_por_mes(conn, de_indec_api).items()
+                    if fuente in urls_indec_api} if de_indec_api else set()
+        cubiertas |= cargar_csv(conn, rep, series, no_pisar=no_pisar, despues_de=despues_de,
+                                **kw)
+        cubiertas |= cargar_xls(conn, rep, series, **kw)
+        cubiertas |= cargar_pdf(conn, rep, series, **kw)
         respaldo = [s for s in series if s not in cubiertas and s in config.CUADRO_POR_SERIE]
         # Meses que la fila vigente ya trae del cuadro primario: el respaldo NO los toca. Sin
         # esto, con la planilla caída la API volvería a escribir su versión VIEJA de 2022-2023
@@ -348,7 +517,7 @@ def main(argv=None) -> None:
         # el último 'definitivo', que es el del cuadro, ve un cambio y la inserta como la más
         # nueva. El respaldo existe para traer meses que el cuadro no tiene, no para revertirlo.
         del_cuadro = {k for k, (_, fuente) in _actual_por_mes(conn, respaldo).items()
-                      if fuente == config.CUADRO_POR_SERIE[k[0]]} if respaldo else set()
+                      if fuente in config.CUADRO_POR_SERIE[k[0]]} if respaldo else set()
         for serie in series:
             if serie in cubiertas:
                 continue
@@ -365,6 +534,9 @@ def main(argv=None) -> None:
             for d in descartes:
                 # Un dato tirado se avisa: es una anomalía de la fuente, no ruido nuestro.
                 rep.info(f"{serie}: descartado -> {d}")
+            if not filas:
+                _fuente_vacia(rep, serie, f"la API ({serie_id})", con_historia)
+                continue
             if args.desde:
                 filas = [(f, v) for f, v in filas if f >= args.desde]
             if serie in config.CUADRO_POR_SERIE and filas:
@@ -378,7 +550,8 @@ def main(argv=None) -> None:
                              status="sin_cambios")
                     continue
             if not filas:
-                rep.note(serie, "sin datos", status="no_publicado")
+                rep.note(serie, "sin datos" + (f" desde {args.desde:%Y-%m}" if args.desde else ""),
+                         status="no_publicado")
                 continue
             for fecha, valor in filas:
                 rep.tally(db.insert_if_changed(

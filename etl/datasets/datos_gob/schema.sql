@@ -1,17 +1,18 @@
 -- Series de organismos públicos (INDEC y otros), formato LONG.
 --
--- TRES fuentes con prioridad explícita, no una: la API oficial del Estado
--- (apis.datos.gob.ar/series) para 7 series, y dos cuadros del INDEC (indec.gob.ar/ftp/cuadros/...)
--- que publican antes y para cuyas series la API quedó de respaldo: un CSV para las 5 del índice
--- de salarios y una planilla XLS para expo_total, impo_total y saldo_total. La columna `fuente`
--- dice por cuál entró cada fila. El detalle y la medición que motivó la prioridad: `SERIES_CSV` y
--- `SERIES_XLS` en config.py. Evaluación completa de la API: docs/datos_gob_ar.md
+-- CINCO fuentes con prioridad explícita, no una: la API oficial del Estado
+-- (apis.datos.gob.ar/series) para 5 series, y fuentes del organismo que publican antes y para
+-- cuyas series la API quedó de respaldo: la API REST del INDEC (con token) para ipc_nacional, con
+-- el CSV del INDEC detrás; CSV del INDEC para las 5 del índice de salarios, una planilla XLS del
+-- INDEC para expo_total, impo_total y saldo_total, y el PDF de la Secretaría de Trabajo para
+-- ripte. La columna `fuente` dice por cuál entró cada fila. El detalle y la medición que motivó
+-- la prioridad: `SERIES_INDEC_API`, `SERIES_CSV`, `SERIES_XLS` y `SERIES_PDF` en config.py. Evaluación completa de la API: docs/datos_gob_ar.md
 --
 -- Modelo append-only: cada corrida inserta un snapshot con su ingested_at; nunca se pisa un
 -- dato. Los organismos revisan meses ya publicados, así que `insert_if_changed` deja cada
 -- revisión como snapshot nuevo y el anterior queda en la historia.
 --
--- La serie OBSERVADA entra con estado='definitivo' si viene de la API o del CSV: publican un solo
+-- La serie OBSERVADA entra con estado='definitivo' si viene de la API, del CSV o del PDF: publican un solo
 -- dato por período y sin marcas de calidad. La excepción es la planilla XLS de comercio exterior,
 -- que SÍ marca sus meses ('*' provisorio, 'e' estimado): esos entran 'provisorio'.
 --

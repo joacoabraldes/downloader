@@ -183,17 +183,23 @@ SERIES_META = {
 # serie. Por eso los márgenes son anchos y cada valor dice de dónde sale. Reajustar cuando haya
 # varios meses de incremental real.
 #
-# OJO: la edad medida es la de la fuente PRIMARIA de cada serie (API, CSV o XLS), no la del
+# OJO: la edad medida es la de la fuente PRIMARIA de cada serie (API, CSV, XLS o PDF), no la del
 # organismo. apis.datos.gob.ar puede ir semanas atrás del INDEC (expo/impo de julio: INDEC lo
 # publicó a mediados de agosto y la API lo trajo el 16-sep), así que una serie servida por la
 # API tiene que tolerar ese atraso o daría falsa alarma. Las que tienen un cuadro del INDEC como
-# primaria (SERIES_CSV, SERIES_XLS) se miden contra el cuadro, y su umbral es más corto.
+# primaria (SERIES_CSV, SERIES_XLS, SERIES_PDF) se miden contra el cuadro, y su umbral es más corto.
 #
 # Sumar una serie a SERIES_META exige sumarla acá: `run.py` valida que estén las mismas.
 DIAS_MAX_DATO = {
     "isac":                   115,  # jul visto 09-sep -> 70 d. 70 + 31 + margen
     "ipi_manufacturero":      115,  # jul visto 09-sep -> 70 d. Mismo informe que isac
-    "ipc_nacional":            90,  # jul visto 14-ago (44 d), ago visto 12-sep (42 d). 44 + 31 + margen
+    # IPC: API del INDEC primaria y su CSV detrás, desde el 2026-11-02 (ver SERIES_INDEC_API y
+    # SERIES_CSV). Las edades de abajo son las del CSV; la de la API todavía no se midió (el
+    # 2026-11-02 ya traía 2026-09, igual que el CSV). El INDEC publica a mitad
+    # del mes siguiente: jul 14-ago (44 d), ago 12-sep (42 d), sep 13-oct (42 d, en el CSV ese
+    # mismo día según el IPCIndec de downloaders_viejos). 44 + 31 + margen. La API sola llegó a
+    # 93 d sin septiembre: con el CSV caído, la frescura salta igual, que es lo buscado.
+    "ipc_nacional":            90,
     # Comercio exterior: planilla del INDEC primaria (ver SERIES_XLS). El ICA sale a mitad del mes
     # siguiente, 16:00; ago visto 18-sep (48 d) en la corrida de las 17:30, el mismo día. Justo
     # antes del ICA siguiente el último dato tiene ~80 d (ago contra el ~20-oct). 48 + 31 +
@@ -205,7 +211,11 @@ DIAS_MAX_DATO = {
     "saldo_total":            100,  # idem expo_total, misma planilla
     "ventas_supermercados":   140,  # jun visto 31-ago -> 91 d. 91 + 31 + margen
     "ventas_centros_compras": 140,  # idem supermercados, mismo informe
-    "ripte":                  120,  # jun visto 15-ago (75 d), jul visto 13-sep (74 d). 75 + 31 + margen
+    # RIPTE: PDF de la Secretaría de Trabajo primario desde el 2026-11-02 (ver SERIES_PDF). Las
+    # edades medidas son de la API, cuando todavía publicaba: jun visto 15-ago (75 d), jul visto
+    # 13-sep (74 d). 75 + 31 + margen. Se mantiene: la edad contra el PDF todavía no se midió, y
+    # la API venía al día con la Secretaría. Reajustar con dos o tres meses del PDF.
+    "ripte":                  120,
     # `smvm` trae meses futuros y el umbral compara contra el ÚLTIMO mes fijado, así que la edad
     # es negativa hasta que ese mes llega; la alarma salta si pasado el cronograma no aparece el
     # decreto siguiente. Observado: sep-2026 entró el 13-sep (12 d) junto con oct..abr-2027, y
@@ -248,8 +258,53 @@ DESEST_OFICIAL = {
     "ipi_manufacturero": "453.1_SERIE_DESEADA_0_0_24_58",  # "IPI Nivel General Serie Desestacionalizada"
 }
 
+# API REST del INDEC (`api.indec.gob.ar/v1`, PostgREST, con token). Para las series que aparecen
+# acá es la fuente PRIMARIA, POR DELANTE de SERIES_CSV: orden API del INDEC -> CSV del INDEC ->
+# API de datos.gob.ar. Parser en `source_indec_api.py`.
+#
+# Requiere `INDEC_API_TOKEN` en el entorno (crontab). Sin token la fuente se saltea con un aviso
+# y la serie sale del CSV como antes: no es falla. Con token, un 401/404, una respuesta con forma
+# inesperada o un mes base que no cuadra SÍ son falla de la corrida, y la serie cae al CSV.
+#
+# POR QUÉ, medido el 2026-11-02 sobre `ipc_nacional` (Indice, Nacional, código 0) contra lo
+# guardado en `etl_datos_gob_actual`:
+#
+#     meses                    : 118 y 118, 2016-12..2026-09 en los dos lados
+#     iguales (<=1e-4)         : 111
+#     2024-04..06, 2024-08..11 : difieren <= 0,0005: la API trae 4 decimales (6073,7165) y lo
+#                                guardado 3 (6073,717, del CSV o de datos.gob.ar). Redondeo.
+#     2019-04                  : 213,0517, igual que el CSV (datos.gob.ar tiene 212,9596)
+#
+# Es el dato del organismo por su canal propio, con un decimal más que el CSV y en formato
+# estructurado (sin coma decimal ni latin1). La API está en BETA (`indice_salarios` figura en el
+# OpenAPI y devuelve 404): por eso el CSV se queda detrás y no se borra.
+#
+# GENÉRICO A PROPÓSITO: sumar otra serie es otra entrada acá —endpoint, filtros que dejan UNA
+# fila por mes, y el campo que se guarda—, sin tocar código. `url` (lo que queda en `fuente`, sin
+# token) se deriva abajo. `base` es opcional: (mes, valor) que el índice tiene que tener.
+INDEC_API_BASE = "https://api.indec.gob.ar/v1"
+SERIES_INDEC_API = {
+    "ipc_nacional": {
+        "endpoint": "ipc_nacional",
+        "filtros": {"codigo": "0", "region": "Nacional", "tipo_de_indicador": "Indice"},
+        "columnas": {"valor": "ipc_nacional"},
+        "base": ("2016-12-01", 100.0),
+    },
+}
+for _c in SERIES_INDEC_API.values():
+    _c.setdefault("base_url", INDEC_API_BASE)
+    # Misma forma que `source_indec_api.url_consulta`; se arma acá para no importar el módulo de
+    # red desde la config.
+    _c["url"] = (f"{_c['base_url']}/{_c['endpoint']}?"
+                 + "&".join(f"{k}=eq.{v}" for k, v in _c["filtros"].items()))
+del _c
+
+INDEC_API_POR_SERIE = {serie: nombre
+                       for nombre, cuadro in SERIES_INDEC_API.items()
+                       for serie in cuadro["columnas"].values()}
+
 # Cuadros CSV del INDEC. Para las series que aparecen acá, el CSV es la fuente PRIMARIA y la API
-# de series de tiempo pasa a ser el RESPALDO. Es la única excepción a "todo sale de la API".
+# de series de tiempo pasa a ser el RESPALDO. Fue la primera excepción a "todo sale de la API".
 #
 # POR QUÉ SE INVIRTIÓ LA PRIORIDAD, con el número que lo motivó: el feed de apis.datos.gob.ar va
 # atrasado respecto de lo que el organismo ya publicó. Medido el 2026-09-10 sobre las 5 series del
@@ -283,6 +338,42 @@ SERIES_CSV = {
             "IS_sector_publico": "indice_salarios_publico",
             "IS_sector_no_registrado": "indice_salarios_priv_no_registrado",
         },
+    },
+    # IPC nacional: cuadro LARGO del INDEC (una fila por división, región y mes; ver
+    # `source_csv.get_cuadro_largo`). Fue primaria de `ipc_nacional` el 2026-11-02 y ese mismo día
+    # pasó a SEGUNDA, detrás de la API del INDEC (SERIES_INDEC_API): entra sólo si esa no cubrió
+    # la serie, y entonces no pisa los meses que la API del INDEC ya escribió (ver run.py).
+    #
+    # POR QUÉ: el 2026-11-02 la API seguía cortando en 2026-08 (12276,766) cuando el INDEC había
+    # publicado septiembre el 13-oct. La serie quedó en DATO_VIEJO (93 días contra 90). Es el
+    # mismo CSV que usa el IPCIndec de downloaders_viejos desde el 2026-10-13.
+    #
+    # Contra la API y contra lo guardado, sobre los 117 meses que comparten (2016-12..2026-08),
+    # medido el 2026-11-02:
+    #
+    #     iguales (<=0,0005)      : 114
+    #     2024-05, 2024-06        : redondeo de la API (6073,7 vs 6073,717; 6351,7145 vs 6351,715)
+    #     2019-04                 : 212,9596414 en la API, 213,0517 en el CSV (0,04 %). Gana el
+    #                               CSV: es el valor del IPCIndec (validado contra el .xls del
+    #                               INDEC) y el único que da la interanual publicada, 55,8 %
+    #                               (contra 136,7512 de 2018-04; el de la API da 55,7 %)
+    #     sólo en el CSV          :   1   (2026-09: 12514,1508)
+    #
+    # El mismo dato por un canal que publica antes, como el índice de salarios, salvo un mes que
+    # la API tiene mal.
+    #
+    # Se elige la fila por (Codigo, Region): Codigo '0' es el NIVEL GENERAL y 'Nacional' la región
+    # total país. `base` se valida en cada corrida: si el INDEC cambiara la base dic-2016=100, los
+    # niveles cambiarían de escala y la unidad de la dimensión quedaría mintiendo.
+    "ipc_divisiones": {
+        "url": "https://www.indec.gob.ar/ftp/cuadros/economia/serie_ipc_divisiones.csv",
+        "formato": "largo",
+        "encoding": "latin1",
+        "clave": ("Codigo", "Region"),
+        "periodo": "Periodo",
+        "valor": "Indice_IPC",
+        "columnas": {("0", "Nacional"): "ipc_nacional"},
+        "base": ("2016-12-01", 100.0),
     },
 }
 
@@ -341,12 +432,54 @@ XLS_POR_SERIE = {serie: nombre
                  for nombre, cuadro in SERIES_XLS.items()
                  for serie in cuadro["columnas"].values()}
 
-# serie -> URL de su cuadro primario (CSV o XLS). Lo usa run.py para no pisar con la API lo que
-# ya escribió el cuadro.
-CUADRO_POR_SERIE = {
-    **{s: SERIES_CSV[n]["url"] for s, n in CSV_POR_SERIE.items()},
-    **{s: SERIES_XLS[n]["url"] for s, n in XLS_POR_SERIE.items()},
+# Publicaciones en PDF. Mismo papel que SERIES_CSV y SERIES_XLS —fuente PRIMARIA, la API de
+# respaldo—, hoy sólo para `ripte`. Parser en `source_pdf.py`.
+#
+# POR QUÉ, medido el 2026-11-02: la API devuelve `{"data": [], "count": 0}` para
+# 158.1_REPTE_0_0_5. La serie se vació, aunque su metadata siga diciendo que llega a 2026-07, y
+# hasta este cambio el ETL lo contaba como `no_publicado` sin alarma. Lo que se evaluó:
+#
+#   - el CSV de la distribución 158.1 en datos.gob.ar (infra.datos.gob.ar/.../158.1/download/...)
+#     NO sirve: trae 2026-08 = 1.915.878,76, que es el valor de 2026-06 repetido. La Secretaría
+#     publicó 1.982.518,19. Está roto, no atrasado.
+#   - no hay otro id: el buscador de la API devuelve sólo 158.1_REPTE_0_0_5.
+#   - la publicación de la Secretaría de Trabajo en argentina.gob.ar: la página trae una tabla
+#     de los últimos 20 meses y un PDF con la serie COMPLETA desde 1994-07. Es el organismo que
+#     produce el dato. Es la elegida, por el PDF.
+#
+# Contra lo guardado (todo de la API), sobre los 385 meses que comparten (1994-07..2026-07):
+#
+#     iguales al centavo      : 384
+#     2017-11                 : 26.177,83 en la API (y en el CSV de datos.gob.ar), 26.177,33 en
+#                               el PDF. Gana el PDF: su índice base 07/94 (2.992,14) y su
+#                               variación (1,3 %) salen de 26.177,33, no del otro
+#     sólo en el PDF          :   1   (2026-08: 1.982.518,19)
+#
+# `url` es la PÁGINA de la publicación, fija; el PDF lleva el mes en el nombre y se descubre en
+# cada corrida (ver source_pdf.py). En la base, `fuente` guarda la página: es lo que permite a
+# run.py reconocer las filas del cuadro (CUADRO_POR_SERIE) aunque el PDF cambie de nombre.
+SERIES_PDF = {
+    "ripte": {
+        "url": "https://www.argentina.gob.ar/trabajo/seguridadsocial/ripte",
+        "columnas": {"monto": "ripte"},
+    },
 }
+
+PDF_POR_SERIE = {serie: nombre
+                 for nombre, cuadro in SERIES_PDF.items()
+                 for serie in cuadro["columnas"].values()}
+
+# serie -> `fuente`s que van por delante de la API de datos.gob.ar (API del INDEC, CSV, XLS o
+# PDF). Es un CONJUNTO porque `ipc_nacional` tiene dos (API del INDEC y su CSV de respaldo). Lo
+# usa run.py para no pisar con la API de datos.gob.ar lo que ya escribió una fuente primaria.
+CUADRO_POR_SERIE: dict[str, frozenset[str]] = {}
+for _serie, _url in [
+        *((s, SERIES_INDEC_API[n]["url"]) for s, n in INDEC_API_POR_SERIE.items()),
+        *((s, SERIES_CSV[n]["url"]) for s, n in CSV_POR_SERIE.items()),
+        *((s, SERIES_XLS[n]["url"]) for s, n in XLS_POR_SERIE.items()),
+        *((s, SERIES_PDF[n]["url"]) for s, n in PDF_POR_SERIE.items())]:
+    CUADRO_POR_SERIE[_serie] = CUADRO_POR_SERIE.get(_serie, frozenset()) | {_url}
+del _serie, _url
 
 # Deflactores válidos. Ningún código de acá los interpreta: viajan tal cual a la columna
 # `deflactor` de la dimensión, y la vista los usa para filtrar `public.deflactores`. Este set

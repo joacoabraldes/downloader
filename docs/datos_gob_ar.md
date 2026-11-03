@@ -92,10 +92,64 @@ Es, por lejos, el ETL más barato que se puede agregar a este repo.
 > la primaria es un cuadro del INDEC de URL fija y la API quedó de respaldo: el CSV del índice de
 > salarios (`SERIES_CSV`) y la planilla `balanmensual.xls` para `expo_total`, `impo_total` y
 > `saldo_total` (`SERIES_XLS`). El motivo es la trampa de abajo sobre atraso y versiones viejas.
+>
+> **Estado al 2026-11-02:** son 10 de 15. Se sumaron dos, por las dos trampas nuevas de abajo:
+>
+> - `ipc_nacional`: primaria el CSV largo del INDEC
+>   `indec.gob.ar/ftp/cuadros/economia/serie_ipc_divisiones.csv` (Codigo `0`, Region `Nacional`),
+>   en `SERIES_CSV`. La API cortaba en 2026-08 con septiembre publicado el 13-oct.
+> - `ripte`: primaria la publicación de la Secretaría de Trabajo
+>   (`argentina.gob.ar/trabajo/seguridadsocial/ripte`): la página linkea un PDF con la serie
+>   completa desde 1994-07, de nombre variable (`ripte_<mes>_<año>-*.pdf`), que se descubre en cada
+>   corrida (`SERIES_PDF`, `source_pdf.py`). La API vació la serie.
+>
+> Las mediciones del solapamiento están en `config.py`.
+>
+> **Más tarde el 2026-11-02:** `ipc_nacional` pasó a tener TRES fuentes, en este orden:
+>
+> 1. la **API REST del INDEC** (`api.indec.gob.ar/v1/ipc_nacional`, filtros `codigo=eq.0`,
+>    `region=eq.Nacional`, `tipo_de_indicador=eq.Indice`), en `SERIES_INDEC_API`
+>    (`source_indec_api.py`);
+> 2. el CSV largo del INDEC de arriba (`SERIES_CSV`). Si la API del INDEC cubrió la serie, el CSV
+>    sólo suma los meses posteriores al último de la API (la API está en BETA y puede quedar un mes
+>    atrás) y lo avisa con una línea `AVISO`, que no es falla; si no la cubrió, la trae entera. En
+>    ningún caso pisa los meses que la API ya escribió;
+> 3. la API de datos.gob.ar (`148.3_INIVELNAL_DICI_M_26`).
+>
+> Contra lo guardado, la API del INDEC trae los mismos 118 meses (2016-12..2026-09): 111
+> iguales, 7 de 2024 que difieren ≤ 0,0005 porque trae 4 decimales donde lo guardado tenía 3, y
+> 2019-04 en 213,0517 como el CSV. La columna `fuente` dice cuál de las tres entró cada fila.
 
-## 4. Trampas verificadas
+## 4. API REST del INDEC (`api.indec.gob.ar/v1`)
 
-Cuatro cosas que aparecieron al probarla y que hay que tener en cuenta al implementar:
+API propia del INDEC, distinta de la de datos.gob.ar. Es un **PostgREST**: cada endpoint es una
+tabla larga que se filtra por query string (`campo=eq.valor`, `order=`, `limit`/`offset`).
+
+- **Requiere token.** Header `Authorization: Bearer <token>`; sin él responde 401. El ETL lo lee
+  de `INDEC_API_TOKEN`, que tiene que estar en el entorno del **crontab** junto con las
+  `POSTGRES_*`. Si falta, la fuente se saltea con un aviso y `ipc_nacional` sale del CSV: no es
+  falla. El token no se loguea ni se guarda: `fuente` lleva la URL de la consulta sin él. Se le
+  recortan los espacios de los bordes (un `\n` final del crontab no rompe nada) y si trae
+  espacios o caracteres de control en el medio se rechaza, como falla, sin mostrar el valor: con
+  un `\r` adentro, requests arma un error con el header `Bearer <token>` completo. Por lo mismo,
+  los errores de red/HTTP de esta fuente se registran sólo con el tipo y el status, y los de
+  validación con el token tachado.
+- **Está en BETA.** El OpenAPI (`https://api.indec.gob.ar/api/openapi?v=2`, clave `spec`)
+  documenta `indice_salarios`, que devuelve 404 `PGRST205`. Por eso la respuesta se valida
+  estricto (lista de objetos, campos presentes, filas dentro del filtro, período `aaaamm` que
+  cuadra con `anio`/`mes`, valor numérico, un valor por mes, base dic-2016 = 100) y cualquier
+  desvío es falla de la corrida con caída al CSV.
+- **Paginación.** Con `Prefer: count=exact` manda `Content-Range: 0-99/118`; se pagina con
+  `offset` hasta el total, siempre con `order=periodo.asc`.
+- `ipc_nacional` trae, por mes, región y código, cuatro `tipo_de_indicador`: `Indice`, `v_m`,
+  `v_ia` y `v_acum`. Se guarda sólo `Indice`.
+
+Sumar otra serie de esta API es una entrada más en `SERIES_INDEC_API` (endpoint, filtros que
+dejen una fila por mes, campo a guardar), sin código.
+
+## 5. Trampas verificadas
+
+Cinco cosas que aparecieron al probarla y que hay que tener en cuenta al implementar:
 
 - **Devuelve `403` con el User-Agent por defecto** de `urllib` y de `requests`. Hay que mandar uno
   explícito. Es la primera pared contra la que se choca cualquiera.
@@ -111,8 +165,15 @@ Cuatro cosas que aparecieron al probarla y que hay que tener en cuenta al implem
   traído el 16-sep, un mes después del INDEC). Peor: contra la planilla vigente del INDEC, la API
   tenía expo e impo de 2016, 2017, 2022 y 2023 sin las revisiones (hasta 149 USD M en un mes).
   Antes de dar un ETL por roto, o un número por firme, contrastar contra el cuadro del organismo.
+  Lo mismo con el IPC: el 2026-11-02 la API seguía en agosto con septiembre publicado hacía tres
+  semanas, y tenía 2019-04 en 212,96 cuando el INDEC publica 213,05.
+- **Puede vaciar una serie sin aviso.** Desde oct-2026 `158.1_REPTE_0_0_5` (RIPTE) devuelve
+  `{"data": [], "count": 0}`, aunque su metadata siga declarando datos hasta 2026-07. Y el CSV de
+  la distribución en datos.gob.ar tampoco sirve de reemplazo: trae 2026-08 con el valor de 2026-06
+  repetido. Por eso el ETL trata una serie que vuelve vacía y ya tenía historia como FALLA de la
+  corrida, no como "no publicado".
 
-## 5. La skill `indec`
+## 6. La skill `indec`
 
 Vive en `.claude/skills/indec/`. Envuelve esta misma API y trae un catálogo de series conocidas,
 documentación de endpoints y un CLI (`scripts/fetch_indec.py`).

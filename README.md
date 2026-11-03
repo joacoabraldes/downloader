@@ -25,7 +25,7 @@ Census X-13** reutilizable. La base es un **Postgres** (en el servidor: `10.0.16
 | `escrituras_caba` | `etl_escrituras_caba` | — (los informes traen 2016-02→) | **API REST de WordPress** del Colegio de Escribanos |
 | `icc` | `etl_icc` | — (la planilla trae 1998→) | **.xls UTDT** (link resuelto por scrape) |
 | `icg` | `etl_icg` | — (la planilla y el .dta traen 2001→) | **.xls UTDT** (`icg`) + **microdatos .dta** (aperturas); links resueltos por scrape |
-| `datos_gob` | `etl_datos_gob` | — (la API trae 1965→) | **API oficial** `apis.datos.gob.ar/series` + **.csv INDEC** (URL fija) para el índice de salarios |
+| `datos_gob` | `etl_datos_gob` | — (la API trae 1965→) | **API oficial** `apis.datos.gob.ar/series` + **API REST INDEC** (`ipc_nacional`, token) + **.csv/.xls INDEC** y **PDF Trabajo** (URLs fijas) |
 | `comex` | `etl_comex` | — (las planillas traen 2004→) | **2 .xls INDEC** (URLs fijas, `xlrd`) |
 
 Las tablas están en formato **long** (una fila por `serie, date, estado`). Series por
@@ -119,16 +119,23 @@ dataset:
   desde los microdatos coincida con la planilla: da igual en 289 de 299 meses (±0,005); los 10
   restantes son diferencias históricas de la fuente y sólo se informan. Una falla del .dta no
   frena la carga de `icg`.
-- **datos_gob**: 15 series de organismos públicos, por **tres fuentes con prioridad explícita**.
-  De la **API oficial de Series de Tiempo del Estado** (`apis.datos.gob.ar/series`) salen 7:
-  `isac` (construcción), `ipi_manufacturero`, `ipc_nacional`, `ventas_supermercados`,
-  `ventas_centros_compras`, `ripte` y `smvm`. Las otras 8 salen de **cuadros del INDEC**, y para
-  ellas la API es el **respaldo** (entra sólo si el cuadro no estuvo, y no pisa lo que el cuadro
-  ya escribió):
+- **datos_gob**: 15 series de organismos públicos, por **cinco fuentes con prioridad explícita**.
+  De la **API oficial de Series de Tiempo del Estado** (`apis.datos.gob.ar/series`) salen 5:
+  `isac` (construcción), `ipi_manufacturero`, `ventas_supermercados`, `ventas_centros_compras` y
+  `smvm`. Las otras 10 salen de **cuadros del organismo**, y para ellas la API es el **respaldo**
+  (entra sólo si el cuadro no estuvo, y no pisa lo que el cuadro ya escribió):
   - las 5 aperturas del **índice de salarios** (`total`, `registrado`, `priv_registrado`,
     `publico`, `priv_no_registrado`), de un **CSV**
     (`indec.gob.ar/ftp/cuadros/sociedad/indice_salarios.csv`): la API va ~2 meses atrás, con
     611 meses idénticos en el solapamiento;
+  - `ipc_nacional`, de la **API REST del INDEC** (`api.indec.gob.ar/v1/ipc_nacional`, nivel
+    general, región Nacional, tipo `Indice`; necesita `INDEC_API_TOKEN` en el entorno del
+    crontab, y sin él se saltea sin falla) y, detrás, del **CSV largo del IPC**
+    (`indec.gob.ar/ftp/cuadros/economia/serie_ipc_divisiones.csv`, base dic-2016): la API de
+    datos.gob.ar quedó en 2026-08 con septiembre ya publicado;
+  - `ripte`, del **PDF de la Secretaría de Trabajo** con la serie completa desde 1994-07, que se
+    descubre en cada corrida desde `argentina.gob.ar/trabajo/seguridadsocial/ripte`: la API vació
+    la serie en oct-2026;
   - **comercio exterior en USD** —`expo_total`, `impo_total` y `saldo_total` (la columna Saldo
     del cuadro, no una resta nuestra)—, de la **planilla XLS** del ICA
     (`indec.gob.ar/ftp/cuadros/economia/balanmensual.xls`), desde 1990-01: trae el mes el mismo
