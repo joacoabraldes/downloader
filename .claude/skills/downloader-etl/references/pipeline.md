@@ -11,6 +11,7 @@ Relevado contra el código el 2026-09-18. Si una línea no coincide, manda el c�
   - Usa el `.venv` y loguea en `/home/jmt/data/etls/<ds>.log`.
   - Si falla, manda por stderr la cola de 25 líneas; eso dispara el MAILTO.
 - Env: `POSTGRES_*` (orden de prioridad: `DATABASE_URL` → `PG*` → `POSTGRES_*`), `X13PATH` y `CEMENTO_PROXY`.
+  - `CEMENTO_PROXY` da esquema y credenciales; los hosts de failover están en `etl/datasets/cemento/proxies.txt` (solo `host:puerto`). `source.ProxyPool` prueba el del env y luego la lista, y deja fijo el primero que responde. Errores siempre por `source.sanitize_error` (las excepciones de requests traen la URL del proxy con credenciales).
   - No hay `.env`: en el crontab hay un bloque propio de variables.
 - `load_history.py` existe solo en 14 datasets. datos_gob, transferencias, comex, icc, icg, refinacion, estimaciones_agricolas, estimaciones_semanal, estimaciones_mensual y bcba_pas hacen el backfill con el mismo `run`.
 

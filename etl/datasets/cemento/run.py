@@ -39,9 +39,17 @@ def process_month(conn, rep, fecha, *, force: bool) -> None:
                            ("definitivo", source.get_definitivo)):
         try:
             fields, url = getter(fecha.year, fecha.month)
-        except Exception as e:  # red caída, HTML inesperado, etc.
-            rep.note(f"{fecha:%Y-%m} {estado:10}", f"ERROR {e}", status="saltado",
+        except source.ProxiesAgotados as e:
+            # Sin salida a AFCP: el otro estado del mes fallaría igual, tras volver a probar
+            # todos los proxies. Una sola falla por mes.
+            rep.note(f"{fecha:%Y-%m}", f"ERROR {source.sanitize_error(e)}", status="saltado",
                      failure=True)
+            return
+        except Exception as e:  # red caída, HTML inesperado, etc.
+            # El texto de las excepciones de requests puede traer la URL del proxy con
+            # credenciales: siempre sanitizado.
+            rep.note(f"{fecha:%Y-%m} {estado:10}", f"ERROR {source.sanitize_error(e)}",
+                     status="saltado", failure=True)
             continue
         if fields is None:
             rep.note(f"{fecha:%Y-%m} {estado:10}", "no publicado")

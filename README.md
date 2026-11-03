@@ -394,6 +394,18 @@ POSTGRES_HOST  POSTGRES_PORT  POSTGRES_DB  POSTGRES_USER  POSTGRES_PASSWORD   # 
 X13PATH=/ruta/carpeta/del/binario/x13as    # OBLIGATORIO para la desest (X-13); si falta, se saltea con aviso
 CEMENTO_PROXY=http://usuario:pass@host:puerto   # cemento sale por proxy (afcp.info bloquea IPs de datacenter)
 ```
+
+**Proxy de cemento.** afcp.info bloquea la IP del server (GCP), así que `cemento` sale por un
+proxy. `CEMENTO_PROXY` aporta el esquema y las **credenciales** (y su host se prueba primero); los
+demás hosts de la cuenta están versionados en `etl/datasets/cemento/proxies.txt`, uno
+`host:puerto` por línea. **Las credenciales nunca van en ese archivo.** Ante error de conexión,
+timeout o error del proxy (407, CONNECT rechazado) se pasa al siguiente, con timeout de conexión
+de 10 s por intento; el primero que responde queda fijo para el resto de la corrida. Una
+respuesta de AFCP (404 = mes no publicado, 5xx del sitio) no cambia de proxy. Si no responde
+ninguno, el mes se saltea con **una** falla que nombra cada proxy por `host:puerto` (los
+mensajes de error se sanitizan: nunca muestran `usuario:pass`). Sin `CEMENTO_PROXY` la conexión
+es directa, sin failover. Para sumar o sacar un proxy basta editar `proxies.txt`; el crontab no
+cambia.
 Dónde se definen:
 - **Interactivo** (tu shell): exportadas en `~/.bashrc`.
 - **Cron**: cron NO sourcea `~/.bashrc`, así que las mismas variables están declaradas en el
