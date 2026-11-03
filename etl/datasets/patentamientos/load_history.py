@@ -1,65 +1,134 @@
-"""Carga histórica (one-off) de patentamientos 4W desde PDFs ya bajados.
+"""Recarga del histórico de patentamientos desde los microdatos DNRPA (2018-01 en adelante).
 
-SIOMAA no deja pedir meses arbitrarios por URL, así que el histórico se carga desde los
-PDFs de los informes ya descargados (~53 archivos, ene-2022 en adelante). Se parsea cada
-PDF con el mismo parser del ETL (Tabla 1), tomando el mes/año del propio encabezado del
-PDF (no del nombre de archivo, que varía mucho). Idempotente: usa insert_if_changed.
+Es el comando del cambio de fuente (SIOMAA -> DNRPA) y sirve igual para rehacer el histórico más
+adelante, p.ej. después de cambiar el mapeo. Explícito e idempotente:
 
-Uso:
-  python -m etl patentamientos load-history --dir /ruta/a/reports_4w
+  python -m etl patentamientos load-history              # 2018-01 .. último mes publicado
+  python -m etl patentamientos load-history --no-desest  # sólo observados
+
+Orden del cambio de fuente (README *La fuente de patentamientos*):
+  1. `load-history`  (este comando)
+  2. `python -m etl.datasets.patentamientos.purge_siomaa --yes`  (se niega a correr antes de 1)
+  3. `python -m etl redesest patentamientos`, sólo si el purge lo pide al terminar
+
+Qué hace:
+  1. Lo mismo que `run`, pero sobre TODOS los ZIP anuales desde 2018 (ver run.ingest).
+     Escribe con estado='definitivo' y fuente=config.FUENTE: en la vista _actual eso le gana a
+     las filas SIOMAA (NULL del backfill y 'definitivo' del mensual, ingestadas antes). Una
+     clave cuya fila vigente no es DNRPA se inserta aunque el valor coincida (ver
+     run._non_dnrpa_keys).
+  2. ANTES de X-13 controla y FALLA, sin desestacionalizar, si:
+     - algún mes no se pudo cargar;
+     - queda en _actual alguna fila vigente que no es DNRPA (un mes que SIOMAA publicó y la
+       DNRPA todavía no: esperar a que salga y volver a correr);
+     - las 7 series DNRPA no cubren sin huecos de 2018-01 al último mes publicado.
+  3. Desestacionaliza SIEMPRE (no sólo si hubo cambios): el ajuste se rehace sobre la serie
+     DNRPA entera y el UPSERT pisa todas sus fechas. Un salteo por huecos es falla
+     (run.run_desest).
+  4. Después de X-13 falla si queda alguna desest que este ajuste no reescribió.
 """
 from __future__ import annotations
 
 import argparse
-import datetime as dt
-import sys
-from pathlib import Path
 
-from etl.core import db, report
-from . import config, source
+from etl.core import db, report, seasonal
+from . import config, run
 
-# Carga histórica (one-off): estado NULL = histórico, igual que en los otros datasets.
-# `provisorio` queda reservado para la fuente mensual incremental (run.py).
-FUENTE = "siomaa 4w historico"
+
+def non_dnrpa_current(conn) -> list:
+    """(serie, date, fuente) vigentes en _actual que no son DNRPA."""
+    with conn.cursor() as cur:
+        cur.execute(f"select serie, date, fuente from {config.ACTUAL_VIEW} "
+                    f"where fuente is distinct from %s order by date, serie", (config.FUENTE,))
+        return cur.fetchall()
+
+
+def stale_desest(conn, desde) -> list:
+    """(serie, date) de _desest que no se reescribieron desde `desde` (ingested_at < desde)."""
+    with conn.cursor() as cur:
+        cur.execute("select serie, date from etl_patentamientos_desest "
+                    "where ingested_at < %s order by date, serie", (desde,))
+        return cur.fetchall()
+
+
+def desest_cutoff(conn):
+    """Marca de tiempo de la base a partir de la cual toda desest escrita cuenta como "nueva".
+
+    Se toma con `now()` en una transacción propia, cerrada ANTES y DESPUÉS: el UPSERT de X-13
+    escribe `ingested_at = now()` (inicio de SU transacción), y cada transacción posterior
+    empieza después de ésta. Con `clock_timestamp()` dentro de una transacción ya abierta, la
+    marca quedaba DESPUÉS del now() de esa misma transacción y todas las desest parecían
+    viejas.
+    """
+    conn.commit()
+    with conn.cursor() as cur:
+        cur.execute("select now()")
+        marca = cur.fetchone()[0]
+    conn.commit()
+    return marca
+
+
+def _resumen(filas) -> str:
+    fechas = sorted({f[1] for f in filas})
+    txt = ", ".join(f"{d:%Y-%m}" for d in fechas[:6])
+    return f"{len(filas)} filas, meses {txt}{' ...' if len(fechas) > 6 else ''}"
 
 
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(prog="etl patentamientos load-history",
-                                 description="Carga histórica desde PDFs de SIOMAA (one-off).")
-    ap.add_argument("--dir", required=True, help="carpeta con los PDFs de los informes 4W")
+                                 description="Recarga el histórico desde los microdatos DNRPA")
     ap.add_argument("--force", action="store_true", help="re-insertar aunque no cambie")
+    ap.add_argument("--no-desest", action="store_true",
+                    help="no desestacionalizar (no controla las desest viejas)")
+    ap.add_argument("--x13-out", metavar="DIR",
+                    help="guardar la salida de X-13 (html/factores/diagnósticos) en DIR")
     args = ap.parse_args(argv)
 
-    pdfs = sorted(Path(args.dir).glob("*.pdf"))
-    if not pdfs:
-        print(f"No se encontraron PDFs en {args.dir}", file=sys.stderr)
-        sys.exit(1)
-
     rep = report.Report("patentamientos", "load-history")
-    rep.info(f"PDFs: {len(pdfs)} en {args.dir}")
     conn = db.get_conn()
     try:
-        for path in pdfs:
-            try:
-                year, month, data = source.parse_report(path.read_bytes())
-            except Exception as e:
-                rep.note(path.name, f"ERROR parseando: {e}", status="saltado")
-                continue
-            if not year or not month or not data:
-                rep.note(path.name, "sin Tabla 1 / sin período", status="saltado")
-                continue
-            fecha = dt.date(year, month, 1)
-            for serie in config.SERIES:
-                valor = data.get(serie)
-                rep.tally(db.insert_if_changed(
-                    conn, table=config.TABLE, key_cols=config.KEY_COLS,
-                    key_vals=[serie, fecha], value_cols=config.VALUE_COLS,
-                    row={"valor": None if valor is None else float(valor)},
-                    estado=None, fuente=FUENTE, force=args.force,
-                ))
+        fallas_antes = len(report.failures())
+        plan = run.ingest(conn, rep, history=True, force=args.force, verbose=False)
+        rep.summary()
+        if plan is None:
+            return
+        if len(report.failures()) > fallas_antes:
+            print("hubo meses sin cargar: no se desestacionaliza (corregir y volver a correr)")
+            return
+
+        # Controles ANTES de X-13: no se ajusta una serie que mezcla fuentes o tiene huecos.
+        obs = non_dnrpa_current(conn)
+        if obs:
+            rep.error(f"siguen vigentes en _actual filas que no son DNRPA ({_resumen(obs)}): "
+                      f"esperar a que la DNRPA publique esos meses y volver a correr. "
+                      f"No se desestacionalizó.")
+            return
+        ultimo, faltan = run.coverage_gaps(run.dnrpa_months(conn))
+        if ultimo is None or faltan:
+            detalle = "; ".join(f"{s}: {run._meses(m)}" for s, m in faltan.items()) or "sin filas"
+            rep.error(f"la serie DNRPA no cubre {config.HISTORY_START:%Y-%m}..último mes sin "
+                      f"huecos ({detalle}). No se desestacionalizó.")
+            return
+
+        if args.no_desest:
+            print("--no-desest: no se desestacionaliza ni se controlan las desest viejas")
+            return
+        if not seasonal.x13_available():
+            rep.error("X-13 no disponible (X13PATH): la desest vieja quedaría sin reemplazar")
+            return
+        desde = desest_cutoff(conn)
+        run.run_desest(conn, rep, keep_dir=args.x13_out)
+
+        viejas = stale_desest(conn, desde)
+        if viejas:
+            rep.error(f"desest que este ajuste no reescribió ({_resumen(viejas)}): siguiente "
+                      f"paso purge_siomaa --yes (borra las de fechas sin observado DNRPA) y "
+                      f"`python -m etl redesest patentamientos`")
+        else:
+            print(f"control: _actual es 100% DNRPA ({config.HISTORY_START:%Y-%m}.."
+                  f"{ultimo:%Y-%m}) y toda la desest es de este ajuste")
     finally:
         conn.close()
-    rep.summary()
 
 
 if __name__ == "__main__":

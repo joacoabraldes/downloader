@@ -1,0 +1,57 @@
+{
+ "success": true,
+ "result": {
+  "name": "inscripciones-iniciales-de-autos",
+  "metadata_modified": "2026-10-07T14:39:29.833844",
+  "resources": [
+   {
+    "name": "DNRPA. Inscripciones iniciales de autos 202609",
+    "format": "CSV",
+    "url": "https://datos.jus.gob.ar/dataset/37c9ad39-f092-44be-9b7f-1201b3c4b7a8/resource/a7ccb7c5-5523-41ab-a3e3-c8364134c7ba/download/dnrpa-inscripciones-iniciales-autos-202609.csv",
+    "last_modified": "2026-10-07T11:37:51.079379",
+    "created": "2019-02-15T10:13:33.407987",
+    "id": "a7ccb7c5-5523-41ab-a3e3-c8364134c7ba"
+   },
+   {
+    "name": "DNRPA. Inscripciones iniciales de autos - 2026",
+    "format": "ZIP",
+    "url": "https://datos.jus.gob.ar/dataset/37c9ad39-f092-44be-9b7f-1201b3c4b7a8/resource/f854085c-73e9-447f-b725-6226b81a1caf/download/dnrpa-inscripciones-iniciales-autos-2026.zip",
+    "last_modified": "2026-10-07T11:39:01.608376",
+    "created": "2026-02-20T14:54:28.440433",
+    "id": "f854085c-73e9-447f-b725-6226b81a1caf"
+   },
+   {
+    "name": "DNRPA. Inscripciones iniciales de autos - 2025",
+    "format": "ZIP",
+    "url": "https://datos.jus.gob.ar/dataset/37c9ad39-f092-44be-9b7f-1201b3c4b7a8/resource/895a63ac-f180-4d2b-84c8-cd89fa18109d/download/dnrpa-inscripciones-iniciales-autos-2025.zip",
+    "last_modified": "2026-10-07T11:38:40.045072",
+    "created": "2025-02-18T11:06:58.748847",
+    "id": "895a63ac-f180-4d2b-84c8-cd89fa18109d"
+   },
+   {
+    "name": "DNRPA. Inscripciones iniciales de autos - 2024",
+    "format": "ZIP",
+    "url": "https://datos.jus.gob.ar/dataset/37c9ad39-f092-44be-9b7f-1201b3c4b7a8/resource/0e0c2d72-e1e2-4579-888a-2d585de4a347/download/dnrpa-inscripciones-iniciales-autos-2024.zip",
+    "last_modified": "2025-03-20T14:50:58.434251",
+    "created": "2024-02-15T11:19:42.437268",
+    "id": "0e0c2d72-e1e2-4579-888a-2d585de4a347"
+   },
+   {
+    "name": "DNRPA. Inscripciones iniciales de autos - 2018",
+    "format": "ZIP",
+    "url": "https://datos.jus.gob.ar/dataset/37c9ad39-f092-44be-9b7f-1201b3c4b7a8/resource/0648ef53-b00c-4446-8e73-cd24e8bad2a7/download/dnrpa-inscripciones-iniciales-autos-2018.zip",
+    "last_modified": "2019-06-04T15:08:52.544613",
+    "created": "2018-08-13T09:37:31.926079",
+    "id": "0648ef53-b00c-4446-8e73-cd24e8bad2a7"
+   },
+   {
+    "name": "Diccionario de datos",
+    "format": "PDF",
+    "url": "https://datos.jus.gob.ar/dataset/x/resource/y/download/diccionario-inscripciones-iniciales.pdf",
+    "last_modified": "2026-10-07T11:00:00",
+    "created": "2019-01-01T00:00:00",
+    "id": "dic"
+   }
+  ]
+ }
+}

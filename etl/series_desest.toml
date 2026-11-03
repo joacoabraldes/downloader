@@ -79,8 +79,8 @@ mode = "mult"
 td = "td"            # cemento reproduce exacto en multiplicativo + trading-day de 6 coef
 seasonalma = "s3x5"
 
-# Patentamientos 0km (SIOMAA), 4W. Todas las categorías del mercado son series de flujo
-# mensual, siempre positivas (histórico desde 2022, sin ceros). Sin referencia de
+# Patentamientos 0km, 4W (SIOMAA -> microdatos DNRPA, recarga pendiente). Todas las categorías
+# del mercado son series de flujo mensual, siempre positivas (sin ceros). Sin referencia de
 # calibración: mode=auto deja que X-13 elija add/mult por AIC. Ajustar con overrides si
 # alguna categoría no matchea contra una referencia futura.
 # Transferencias de automotores (DNRPA), mercado de usados. Una sola serie: `autos`.
@@ -232,10 +232,14 @@ desest = ["total_mercado", "autos", "comercial_liviano", "comercial_pesado",
 mode = "auto"
 td = "td1coef"
 seasonalma = "s3x5"
-# El informe de nov-2022 es pago (no está en el histórico), lo que deja un hueco. X-13 exige
-# meses contiguos, así que la desest arranca en la corrida contigua más larga: 2022-12 en
-# adelante (43 meses). Los meses ene..oct-2022 quedan guardados como observados, sin ajustar.
-start = 2022-12-01
+# Con la fuente DNRPA (recarga pendiente, ver README *La fuente de patentamientos*) la serie es
+# contigua desde 2018-01; con SIOMAA arrancaba en 2022-12 por el informe pago de nov-2022.
+# `start` es sólo el recorte de X-13 (primer mes DNRPA); las guardas de run/purge_siomaa NO lo
+# miran (comparan cada desest con el primer snapshot DNRPA de su mes), así que se puede cambiar
+# y correr redesest sin trabar el cron. Antes de la recarga, un redesest
+# sobre SIOMAA saltea por huecos (falta nov-2022). El tramo nuevo incluye 2018-2019 y la
+# cuarentena de 2020: revisar modo y outliers en el html de --x13-out tras la recarga.
+start = 2018-01-01
 
 # refinacion (insumos procesados en refineria): NO se desestacionaliza, y esta vez la decision
 # salio de MEDIRLO, no de suponerlo. Se evaluo `crudo_procesado` con el mismo metodo que las

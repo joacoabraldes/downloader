@@ -1,0 +1,41 @@
+{
+ "success": true,
+ "result": {
+  "name": "estadistica-de-tramites-de-automotores",
+  "metadata_modified": "2026-11-02T13:37:40.117608",
+  "resources": [
+   {
+    "name": "Estadística de inscripciones iniciales de automotores - 200001 - 202610",
+    "format": "CSV",
+    "url": "https://datos.jus.gob.ar/dataset/1ab0cc03-ab9b-4520-975c-5757d87d1061/resource/4358c995-bb04-4ad9-be4a-a9076dc3e42c/download/estadistica-inscripciones-iniciales-automotores-2000-01-2026-10.csv",
+    "last_modified": "2026-11-02T10:36:29.268296",
+    "created": "2018-04-04T09:51:31.592524",
+    "id": "4358c995-bb04-4ad9-be4a-a9076dc3e42c"
+   },
+   {
+    "name": "Estadística de transferencias de automotores - 200001 - 202610",
+    "format": "CSV",
+    "url": "https://datos.jus.gob.ar/dataset/1ab0cc03-ab9b-4520-975c-5757d87d1061/resource/7912aa2b-7e9a-49dd-8c14-0570ca043d27/download/estadistica-transferencias-automotores-2000-01-2026-10.csv",
+    "last_modified": "2026-11-02T10:36:53.828570",
+    "created": "2018-04-04T09:52:43.014204",
+    "id": "7912aa2b-7e9a-49dd-8c14-0570ca043d27"
+   },
+   {
+    "name": "Estadística de trámites de automotores",
+    "format": "ZIP",
+    "url": "https://datos.jus.gob.ar/dataset/1ab0cc03-ab9b-4520-975c-5757d87d1061/resource/9828e526-7db8-4556-9740-052673273f17/download/estadistica-tramites-automotores.zip",
+    "last_modified": "2026-11-02T10:37:16.370833",
+    "created": "2020-10-06T15:14:07.189841",
+    "id": "9828e526-7db8-4556-9740-052673273f17"
+   },
+   {
+    "name": "Trámites de automotores - Gráficos estadísticos",
+    "format": "gráfico",
+    "url": "https://public.tableau.com/app/profile/justicia.abierta/viz/DNRPAestadisticatramitesautomotores/Estadisticadetramitesautomotores",
+    "last_modified": null,
+    "created": "2020-11-18T19:29:45.849195",
+    "id": "2ff74844-e563-4120-8a90-816eb1dfd888"
+   }
+  ]
+ }
+}

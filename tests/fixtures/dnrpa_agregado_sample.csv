@@ -1,0 +1,6 @@
+﻿"tipo_vehiculo","anio_inscripcion_inicial","mes_inscripcion_inicial","provincia_inscripcion_inicial","letra_provincia_inscripcion_inicial","cantidad_inscripciones_iniciales","provincia_id"
+"Automotores",2026,8,"Buenos Aires","B",2,"06"
+"Automotores",2026,8,"Córdoba","X",1,"14"
+"Automotores",2026,9,"Buenos Aires","B",20,"06"
+"Automotores",2026,9,"Córdoba","X",7,"14"
+"Motovehículos",2026,9,"Buenos Aires","B",999,"06"

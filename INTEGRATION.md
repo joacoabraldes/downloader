@@ -616,7 +616,7 @@ order by date_informe desc limit 5;
 >
 > **Los tres datasets de autos NO se solapan y se pueden sumar o mirar juntos sin miedo:**
 > `automotriz` es producción/ventas/exportación de **fábrica** (ADEFA), `patentamientos` son
-> registraciones de **0km** (SIOMAA) y `transferencias` es el mercado de **usados** — cambio de
+> registraciones de **0km** (SIOMAA; microdatos DNRPA tras la recarga pendiente) y `transferencias` es el mercado de **usados** — cambio de
 > titular de un vehículo que ya estaba en el parque (DNRPA). Ojo con la unidad de `automotriz`:
 > sus `ventas` son mayoristas (fábrica a concesionario), no ventas al público. `transferencias`
 > es la única de las tres con histórico desde 1995.
@@ -1616,12 +1616,18 @@ where a.serie = 'autos' order by a.date;
 | Dataset | Qué mide | Fuente | Desde |
 |---|---|---|---|
 | `automotriz` | producción, ventas **mayoristas** y expo de **fábrica** | ADEFA | 1994-01 |
-| `patentamientos` | registraciones **0km** | SIOMAA | 2022-01 |
+| `patentamientos` | inscripciones iniciales **0km** | hoy SIOMAA; pasa a microdatos DNRPA con la recarga pendiente | 2022-01 (2018-01 tras la recarga) |
 | `transferencias` | **usados**: cambio de titular | DNRPA | 1995-01 |
 
 Son universos distintos y se pueden mirar juntos sin contar dos veces. El ratio
 `transferencias / patentamientos` es la lectura clásica de cuántos usados se venden por cada 0km
-patentado, pero ojo con el arranque: `patentamientos` sólo llega a 2022.
+patentado, pero ojo con el arranque: hoy `patentamientos` empieza recién en 2022.
+
+**Cambio de fuente pendiente.** El código ya lee los microdatos de la DNRPA, pero la base sigue con
+SIOMAA hasta que la DNRPA publique el microdato de octubre de 2026 (se espera ~2026-11-07). Ese
+día se recarga el histórico entero desde la DNRPA (2018-01..2026-10) y se purgan las filas de
+SIOMAA. El nivel DNRPA queda ~1,2-1,3% arriba del de SIOMAA; como la recarga es entera, no queda
+salto dentro de la serie. Hasta entonces el incremental no carga meses nuevos.
 
 ### Tres cosas que hay que saber
 

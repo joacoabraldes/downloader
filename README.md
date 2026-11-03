@@ -12,7 +12,7 @@ Census X-13** reutilizable. La base es un **Postgres** (en el servidor: `10.0.16
 | `granos` | `etl_molienda_granos` | Excel MAGyP | HTML MAGyP (provisorios) |
 | `cemento` | `etl_cemento_despacho` | `cemento.xlsx` | HTML AFCP (provisorio/definitivo) |
 | `automotriz` | `etl_automotriz` | `ind_automotriz.xlsx` | **PDF ADEFA** (pdfplumber) |
-| `patentamientos` | `etl_patentamientos` | PDFs SIOMAA (backfill) | **PDF SIOMAA** (pdfplumber) |
+| `patentamientos` | `etl_patentamientos` | microdatos DNRPA 2018→ (`load-history`; recarga **pendiente**, hoy la base tiene SIOMAA 2022→) | **ZIP/CSV de microdatos DNRPA** (datos.jus.gob.ar, API CKAN) |
 | `transferencias` | `etl_transferencias` | — (el mismo cuadro trae 1995→) | **HTML DNRPA** (cuadro anual por provincia) |
 | `acero` | `etl_acero` | `Acero.xlsx` (1993→) | **PDF CAA** (scrape + pdfplumber) |
 | `aves` | `etl_aves` | `Aves.xlsx` (1981→) | **xlsx MAGyP** (scrape) + **PDF** de faena (fallback) |
@@ -36,10 +36,12 @@ dataset:
   `importaciones_propias` (estas 3 solo se llenan en los `definitivo`).
 - **automotriz**: `produccion`, `ventas` (mayoristas), `expo`. Es **producción de fábrica**
   (ADEFA), no registraciones.
-- **patentamientos**: registraciones 0km del mercado 4W (SIOMAA). Una serie por categoría:
-  `total_mercado`, `autos`, `comercial_liviano`, `comercial_pesado`, `otros_pesados`,
-  `autos_cl` (autos + C.L.), `autos_cl_cp` (autos + C.L. + C.P.). De la Tabla 1 del informe
-  se guardan **solo las unidades del mes**; las variaciones/acumulados son recalculables.
+- **patentamientos**: inscripciones iniciales 0km del mercado 4W, contadas de los microdatos
+  de la DNRPA (cambio de fuente **pendiente**: hasta la recarga la base tiene SIOMAA; ver
+  *La fuente de patentamientos*). Una serie por
+  segmento: `autos`, `comercial_liviano`, `comercial_pesado`, `otros_pesados`, y los
+  subtotales `autos_cl` (autos + C.L.), `autos_cl_cp` (autos + C.L. + C.P.) y `total_mercado`
+  (los 4 segmentos, no el total de filas). Mensual desde 2018-01 una vez hecha la recarga.
 - **transferencias**: `autos` — trámites de transferencia de automotores (DNRPA), total país,
   mensual desde 1995-01. Es el mercado de **usados**: cambio de titular de un vehículo que ya
   estaba en el parque, así que no se solapa ni con `automotriz` (fábrica) ni con
@@ -462,7 +464,7 @@ Inserta el histórico con `estado = NULL`.
 python -m etl granos                  # baja últimos meses + desestacionaliza
 python -m etl cemento --month 2026-04
 python -m etl automotriz              # baja el PDF de ADEFA del mes + desestacionaliza
-python -m etl patentamientos          # baja el ÚLTIMO informe SIOMAA + desestacionaliza
+python -m etl patentamientos          # relee los microdatos DNRPA del año y el anterior + desestacionaliza
 python -m etl acero                   # baja el último PDF de Cifras de la CAA + desestacionaliza
 python -m etl aves                    # baja el último xlsx de indicadores de MAGyP + desestacionaliza
 ```
@@ -473,16 +475,17 @@ Flags comunes: `--month YYYY-MM`, `--months-back N`, `--force`, `--no-desest`.
 > últimos 13 meses, así que `run` los reingesta y `insert_if_changed` absorbe las revisiones
 > de la CAA. El histórico profundo (desde 1993) sale del Excel: `python -m etl acero load-history`.
 
-> **patentamientos es distinto**: SIOMAA sólo expone el **último** informe gratuito (detrás de
-> un flujo de verificación por email), no se puede pedir un mes arbitrario por URL. Por eso su
-> `run` es "bajar el último" (sin `--month`/`--months-back`) y el histórico se carga aparte
-> desde los PDFs ya bajados: `python -m etl patentamientos load-history --dir CARPETA`.
-> Además, SIOMAA publica el dato **final** del mes, así que el mensual va con
-> `estado='definitivo'` (no `provisorio`); el histórico del backfill va con `NULL`.
+> **patentamientos** no tiene `--month`/`--months-back`: la DNRPA publica un ZIP por año, y
+> `run` relee siempre el año corriente y el anterior (la DNRPA revisa archivos ya publicados).
+> El histórico completo (2018→) se recarga con `python -m etl patentamientos load-history`;
+> hasta esa recarga `run` falla sin cargar nada (ver *La fuente de patentamientos*).
+> Todo va con `estado='definitivo'`; una revisión es un snapshot nuevo. Ver *La fuente de
+> patentamientos*.
 
 **Cron en el servidor** (idempotente: corre todos los días de la ventana hasta que la fuente
-publica; cuando el dato ya está, es un no-op barato). Publican: cemento y patentamientos
-(SIOMAA) entre el 1 y el 10; granos cerca del 20; acero (CAA) **sin día
+publica; cuando el dato ya está, es un no-op barato). Publican: cemento entre el 1 y el 10;
+patentamientos (microdatos DNRPA) ~1 semana después del cierre del mes, a veces 5-10 semanas
+(ver *La fuente de patentamientos*); granos cerca del 20; acero (CAA) **sin día
 confirmado** (ver nota abajo); aves (MAGyP) entre el 20 y el 31; leche (MAGyP) entre el 20
 y el 10; demanda_energia (CAMMESA) publica con ~1 mes de rezago y **sin fecha previsible**
 (actualiza el mismo archivo, `wpdmdl` fijo), así que corre todos los días. **automotriz** está en
@@ -765,8 +768,9 @@ Parametrización actual (calibrada contra la referencia de cada serie, error ~0)
 | comex | las 6 de cantidad | `mult` | `td1coef` | `s3x5` | — |
 
 > **patentamientos** aún no tiene referencia de calibración: `mode=auto` deja que X-13 elija
-> add/mult por AIC. La desest arranca en **2022-12** (`start` en el cuadro): el informe de
-> nov-2022 es pago y falta, y X-13 exige meses contiguos.
+> add/mult por AIC. Con la fuente DNRPA la desest arranca en **2018-01** (`start` en el cuadro;
+> con SIOMAA era 2022-12, por el informe pago de nov-2022). Revisar modo y outliers elegidos
+> (`--x13-out`) después de la recarga: el tramo nuevo incluye 2018-2019 y la cuarentena de 2020.
 
 > **transferencias es la única serie del repo con regresor de Pascua**, y ahí está el 100% de
 > la calibración: `add + td1coef + s3x5` sin Pascua se queda en **0,98%** de error medio (9,26%
@@ -943,10 +947,11 @@ rama que matchea, no la más larga. Si `sep` va antes que `sept`, el texto "Sept
 corta, así que la regla queda escrita una sola vez y no se puede reintroducir el bug.
 
 `formas` separa nombres completos (`largas`) de abreviaturas (`cortas`) porque hay parsers que
-necesitan la distinción: `patentamientos` prueba primero el encabezado abreviado con año de dos
+necesitaban la distinción: el parser de SIOMAA de `patentamientos` (retirado del código en
+nov-2026; la fuente nueva, la DNRPA, trae fechas ISO) probaba primero el encabezado abreviado con año de dos
 dígitos (`JUN.26`) y sólo después el título con nombre completo y año de cuatro.
 
-> Migrados: `utdt` (icc/icg) y `patentamientos`. Faltan `acero`, `aves`, `cemento`, `granos` y
+> Migrados: `utdt` (icc/icg). Faltan `acero`, `aves`, `cemento`, `granos` y
 > `automotriz`, que tienen su mapa propio y hoy funcionan; conviene migrarlos al tocar cada ETL
 > y verificando contra la base, no todos de una.
 
@@ -994,7 +999,6 @@ no aflojar TLS sin querer.
   Reintentar adentro de un barrido multiplica el peor caso por el largo del barrido:
   `automotriz.find_prensa` mira hasta 60 ids, y a 4 intentos × 90 s un caído de ADEFA pasaría de
   ~2 minutos a **~6,6 horas**. El barrido ya tolera que un id no conteste.
-- `patentamientos`, que habla con la API de mail.tm y ya tiene su propio loop de polling.
 
 **El costo:** con la fuente realmente caída, una corrida ahora tarda minutos en vez de segundos
 antes de fallar. El peor caso por corrida va de 4,6 min (`granos`) a ~28 min (`compras_granos`,
@@ -1042,22 +1046,163 @@ archivo tiene que nombrar el mes **y** el encabezado tiene que declararlo.
 
 > Septiembre se abrevia **`Sept`** en ese encabezado, no `Sep` ni `Set`.
 
-## La fuente de patentamientos (SIOMAA)
+## La fuente de patentamientos (microdatos DNRPA)
 
-`etl/datasets/patentamientos/source.py` descubre el último "Informe de Mercado 4W" gratuito
-de la tienda de SIOMAA y lo descarga completando un **flujo de verificación por email**: la
-tienda manda un token de 6 dígitos que se recibe con un email temporario (`mail.tm`) y se
-devuelve para bajar el ZIP con el PDF. Todo automático, sin intervención.
+> **Cambio de fuente (nov-2026), PENDIENTE de ejecutar en la base.** Desde noviembre de 2026
+> el código lee los microdatos de inscripciones iniciales de la DNRPA en lugar del "Informe de
+> Mercado 4W" de SIOMAA, que quedó detrás de un reCAPTCHA v3 imposible de automatizar desde el
+> servidor. Mismas 7 series y mismos segmentos. El nivel DNRPA queda **~1,2-1,3% arriba** del de
+> SIOMAA (autos +1,2%, comercial liviano +1,3%, comercial pesado +3,0%, otros pesados -0,7%;
+> correlación de las variaciones mensuales 0,9998 en el total, 2022-01..2026-09).
+>
+> **Estado:** la base sigue con SIOMAA (2022-01..2026-10) hasta que la DNRPA publique el
+> microdato de **octubre de 2026** (se espera ~2026-11-07). Recién entonces se recarga el
+> histórico entero desde la DNRPA (2018-01..2026-10), para no dejar un salto de nivel en la
+> serie, y se purgan las filas de SIOMAA (ver *Recarga del histórico y reemplazo de SIOMAA*).
+> Hasta esa recarga, `run` falla a propósito sin cargar nada.
 
-El parseo de la **Tabla 1** ("Resumen del mercado") es especial: el texto del PDF está
-posicionado por coordenadas y sale entreverado con `extract_text()`. Se reconstruye por
-posición (chars agrupados por fila `y`, cortados en celdas por gaps de `x`) y de cada fila de
-categoría se toma la 1ª cifra = unidades del mes. El mes/año se detectan del encabezado de
-columna de la propia tabla (`Ene.2022` / `JUN.26`), robusto a las variantes LITE/full.
+### Recursos y descubrimiento
 
-El histórico se cargó desde los ~53 PDFs ya bajados (ene-2022 en adelante) con
-`load-history --dir`. Esos PDFs **no se versionan** (viven en el repo original de scraping);
-para re-hacer el backfill hay que tenerlos a mano.
+`etl/datasets/patentamientos/source.py` usa la API CKAN de `datos.jus.gob.ar`:
+
+- `package_show?id=inscripciones-iniciales-de-autos`: un **ZIP por año** desde 2018 (un CSV por
+  mes adentro; el del año corriente trae los meses publicados hasta la fecha) y el CSV del
+  último mes (`...-AAAAMM.csv`). Las URLs llevan el id del recurso y cambian cuando la DNRPA
+  lo rehace: se descubren siempre por la API.
+- `package_show?id=estadistica-de-tramites-de-automotores`, recurso "inscripciones iniciales de
+  automotores": total mensual por provincia, usado sólo como control.
+
+### Conteo y mapeo
+
+- **Una fila = una inscripción inicial.** No se pondera por `titular_porcentaje_titularidad`:
+  el conteo simple de filas reproduce el agregado de la DNRPA (2022-2026: desvío medio +0,01%,
+  máximo 0,09%).
+- **El mes es `tramite_fecha`.** De cada archivo sólo cuentan las filas de su propio período
+  (el año del ZIP, el año y mes del CSV) y desde 2018-01; las demás se descartan y se informan.
+  En los archivos 2018-01..2026-09 no hay ninguna.
+- Se excluyen los trámites que no son una venta de 0km (auto clásico, subasta form. 05,
+  inscripción por dictamen/oficio; ~28 filas por mes).
+- El segmento sale del par **(tipo_codigo, tipo_descripcion)**: los códigos no son únicos (el 30
+  es "ACOPLADO" y "FURGONETA"). Encima van overrides por marca/modelo: chasis livianos (Hilux,
+  Ranger, Sprinter, Daily...) a comercial liviano, ómnibus por marca a comercial pesado, Etios
+  Aibo a comercial liviano. Los patrones de modelo van con borde de palabra (`\b`), así KAMA
+  no matchea KAMAZ ni T60 una grúa XCMG XCT60. Se excluyen además cuatriciclos, areneros, casas rodantes, trailers
+  livianos y UTV.
+- `total_mercado` es la suma de los 4 segmentos, **no** el total de filas.
+
+El mapeo es **dato, no código**: `etl/datasets/patentamientos/mapping.toml` (versión, trámites,
+overrides, umbral) y `mapping_types.csv` (segmento por par, con la regla que lo generó). La
+versión (`2026.11.2`) va en `parametros.mapeo_version` de cada fila; cambiarla en cualquier
+cambio del mapeo.
+
+**Un tipo o trámite desconocido no desaparece en silencio**: se lista en la salida con su
+volumen y ejemplos de marca/modelo. Si en un mes supera `max(10 filas, 0,05% del mes)`, ese mes
+**no se carga** y la corrida falla (exit 1 + mail). El umbral deja pasar la cola larga de
+carrocerías escritas a mano (~1-3 filas, efecto <0,05%) y corta un tipo nuevo con volumen real
+(cientos de filas). Se resuelve agregando el par a `mapping_types.csv` y subiendo la versión.
+
+### Control contra el agregado
+
+Cada mes se comparan las filas del microdato con el agregado de la DNRPA:
+
+| Desvío | Acción |
+|---|---|
+| hasta 0,2% | nada |
+| 0,2% a 0,5% | aviso en la salida; se carga |
+| más de 0,5% | el mes **no se carga** y la corrida falla |
+| mes sin agregado | aviso; se carga |
+
+Hay 4 **excepciones medidas** en `config.AGG_EXCEPCIONES` (2018-02 +1,71%, 2018-06 -0,80%,
+2018-07 -0,62%, 2021-02 -0,56%), con su propio tope. Son ZIPs viejos que la DNRPA no volvió
+a armar, comparados con un agregado que sí siguió revisando. El desvío está repartido en todas
+las provincias, así que no es un error de conteo. Otros 13 meses de 2018-2020 dan entre -0,2%
+y -0,4% (sólo aviso).
+
+### Rezago y revisiones
+
+- El microdato de un mes sale **~1 semana** después del cierre, y llegó a tardar **5-10
+  semanas**. Un mes que todavía no está es *no publicado*: no es falla, igual que en cemento. Un
+  mes que falta **antes** del último publicado es un hueco, y eso sí falla.
+- El mes en curso nunca se carga.
+- **La DNRPA revisa archivos ya publicados.** El ZIP de 2024 se rehízo el 2025-03-20, y los de
+  2025 y 2026 el 2026-10-07. Por eso `run` relee siempre el año corriente **y el anterior**,
+  más cualquier ZIP anual que CKAN marque como modificado en los últimos 45 días
+  (`config.REVISION_DIAS`). `insert_if_changed` guarda la revisión como un snapshot
+  `definitivo` nuevo, y en `_actual` gana el más reciente. Si nada cambió, no escribe.
+  Los años leídos pueden venir salteados (p.ej. 2021, 2025 y 2026): los huecos se buscan sólo
+  dentro de esos años, no en los que no se leyeron.
+- El agregado sale antes que el microdato: el 2026-11-02 ya traía oct-2026 y el microdato no.
+
+### Recarga del histórico y reemplazo de SIOMAA
+
+Se hace **una vez**, cuando la DNRPA publique el microdato de octubre de 2026, y en este orden:
+
+```bash
+# 1. Recarga DNRPA 2018-01..2026-10 + X-13. Los 'definitivo' nuevos ganan en _actual.
+python -m etl patentamientos load-history --x13-out ~/data/etls/x13_patentamientos
+# 2. Purga de SIOMAA: primero ver qué borraría, después backup + borrado.
+python -m etl.datasets.patentamientos.purge_siomaa
+python -m etl.datasets.patentamientos.purge_siomaa --yes
+# 3. Sólo si el paso 2 lo pide al terminar ("siguiente paso: ... redesest"):
+python -m etl redesest patentamientos
+```
+
+Después: pasar el cron de patentamientos a diario (`0 13 * * *`) y aplicar los umbrales nuevos
+de `etl/schema_control_salud.sql` (`python -m etl init-db`).
+
+- **`load-history`** es explícito e idempotente. Escribe `estado='definitivo'` con
+  `fuente='dnrpa inscripciones iniciales'`, y la URL del recurso, la versión del mapeo y el
+  control contra el agregado en `parametros`. En `_actual`, `definitivo` gana a `NULL`, y entre
+  dos `definitivo` gana el más nuevo: la DNRPA tapa a SIOMAA sin borrar nada. Una clave cuya
+  fila vigente no es DNRPA se inserta aunque el valor coincida, para que quede rotulada como
+  DNRPA.
+  - **Antes de X-13** falla, sin desestacionalizar, si algún mes no se cargó, si queda vigente en
+    `_actual` alguna fila que no es DNRPA (p.ej. octubre de SIOMAA si la DNRPA todavía no lo
+    publicó: esperar y volver a correr) o si las 7 series DNRPA no cubren 2018-01..último mes
+    sin huecos.
+  - Después desestacionaliza **siempre** sobre la serie DNRPA entera; un salteo de X-13 por
+    huecos es falla. Al final falla si queda en `_desest` alguna fila que este ajuste no
+    reescribió.
+- **`purge_siomaa`** rompe a propósito la regla append-only y **se niega a correr** si las 7
+  series DNRPA no cubren 2018-01..último mes sin huecos, si queda en `_actual` alguna fila
+  vigente que no es DNRPA, o si hay observados de otra fuente posteriores al último mes DNRPA
+  (borrarlos acortaría la serie). O sea: no corre antes de `load-history`. Sin `--yes` sólo
+  muestra qué borraría. Con `--yes`, en una sola transacción, bloquea la tabla
+  (`LOCK ... IN EXCLUSIVE MODE`, con `lock_timeout` de 30 s: si el cron la tiene, aborta sin
+  tocar nada y se reintenta), vuelve a chequear, vuelca toda la tabla a
+  `~/data/etls/backups/etl_patentamientos_<fecha>.csv`, verifica la cantidad de filas y recién
+  ahí borra los observados que no son DNRPA y las desest de fechas sin observado DNRPA. Backup y
+  borrado ven el mismo snapshot. El backup queda con `fsync` (archivo y directorio) antes del
+  commit del borrado. Al terminar dice si hace falta `redesest`: sí cuando queda alguna desest
+  anterior a la serie DNRPA (más vieja que el primer snapshot DNRPA de su mes, o de un mes sin
+  observado DNRPA), sin importar si borró desest o no.
+- **Deshacer el purge** (repone sólo las filas del backup cuyo `id` ya no está, ids incluidos;
+  no borra nada, así que lo escrito después del purge se conserva; si una desest repuesta choca
+  con una desest nueva del mismo mes, queda la nueva). `id` es `GENERATED ALWAYS`, por eso pasa
+  por una tabla temporal (`on commit drop`); la secuencia no se toca porque ya va por delante de
+  todos los ids del backup. El comando exacto sale impreso al terminar el purge. Toma la conexión del mismo entorno que el ETL (`DATABASE_URL`, o `PG*` con
+  `POSTGRES_*` de respaldo); la contraseña se lee del entorno al ejecutar y nunca se imprime:
+
+  ```bash
+  PGHOST="${PGHOST:-$POSTGRES_HOST}" PGPORT="${PGPORT:-${POSTGRES_PORT:-5432}}" \
+  PGUSER="${PGUSER:-${POSTGRES_USER:-postgres}}" PGDATABASE="${PGDATABASE:-${POSTGRES_DB:-postgres}}" \
+  PGPASSWORD="${PGPASSWORD:-$POSTGRES_PASSWORD}" psql -v ON_ERROR_STOP=1 ${DATABASE_URL:+"$DATABASE_URL"} <<'SQL'
+  begin;
+  create temp table r (like etl_patentamientos) on commit drop;
+  \copy r from '/home/jmt/data/etls/backups/etl_patentamientos_AAAAMMDD_HHMMSS.csv' with csv header
+  insert into etl_patentamientos overriding system value
+    select r.* from r where not exists (select 1 from etl_patentamientos t where t.id = r.id)
+    on conflict do nothing;
+  commit;
+  SQL
+  ```
+- **Guarda de `run`**: mientras las 7 series DNRPA no cubran 2018-01..último mes sin huecos,
+  quede en `_actual` alguna fila vigente de otra fuente (en cualquier fecha), o quede alguna desest
+  anterior a la serie DNRPA (su `ingested_at` es más viejo que el primer snapshot DNRPA de su
+  mes, como las del ajuste SIOMAA; no depende de `start` en `series_desest.toml`), `run` **no
+  carga nada** y falla pidiendo la recarga. Si cargara sólo su ventana,
+  la serie quedaría con dos fuentes y un salto de nivel en el medio. Por eso, hasta el día de la
+  recarga, el cron de patentamientos falla todos los días de su ventana.
 
 ## La fuente de transferencias (DNRPA)
 

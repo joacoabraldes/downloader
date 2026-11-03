@@ -2,7 +2,7 @@
 
 Es el mercado de USADOS, y por eso complementa a los otros dos datasets de autos del repo sin
 solaparse con ninguno: `automotriz` (ADEFA) es producción/ventas/exportación de FÁBRICA y
-`patentamientos` (SIOMAA) son registraciones de 0km. Acá se cuenta el cambio de titular de un
+`patentamientos` (microdatos DNRPA) son registraciones de 0km. Acá se cuenta el cambio de titular de un
 vehículo que ya estaba en el parque.
 
 La fuente es el Boletín Estadístico de la DNRPA, que publica el cuadro anual de trámites por

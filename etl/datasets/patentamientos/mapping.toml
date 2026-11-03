@@ -1,0 +1,86 @@
+# Mapeo de los microdatos de inscripciones iniciales de la DNRPA a los 4 segmentos del mercado
+# 4W (los mismos que publicaba SIOMAA). Lo lee `mapping.py`; el código no tiene reglas propias.
+#
+# Cómo se clasifica una fila del microdato:
+#   1. Si `tramite_tipo` está en `tramites_excluidos`, la fila no cuenta. Si no está en ninguna
+#      de las dos listas, es un trámite DESCONOCIDO (ver abajo).
+#   2. El segmento base sale de `mapping_types.csv`, por el par (tipo_codigo, tipo_descripcion).
+#      El par y no el código solo: los códigos NO son únicos (el 14 es "RURAL 4/5 PUERTAS",
+#      "CAMION" y "SIN ESPECIFICACION"; el 30 es "ACOPLADO" y "FURGONETA"). Un par que no está
+#      en el CSV es un tipo DESCONOCIDO.
+#   3. Los `[[overrides]]` se aplican en orden sobre el segmento base: si `descripcion` matchea
+#      tipo_descripcion Y `modelo` matchea "marca modelo", el segmento pasa a `segment`. Gana el
+#      último que matchea (mismo orden que la calibración). Los `modelo` van con `\b` en los
+#      dos extremos: sin eso KAMA matchearía KAMAZ y T60 una grúa XCMG XCT60.
+#
+# Desconocidos (tipo o trámite): NO desaparecen en silencio. Se listan en la salida de la
+# corrida con su volumen y ejemplos de marca/modelo. Si en un mes superan el umbral de
+# `[desconocidos]`, ese mes NO se carga y la corrida falla. Por debajo del umbral se avisan y
+# quedan fuera de los 4 segmentos (como un excluido), y se registran en `parametros`.
+#
+# Origen: calibración del 2026-11-02 contra SIOMAA 2022-01..2026-09 (mismos segmentos, nivel
+# DNRPA ~1,2-1,3% arriba) y contra el agregado de la DNRPA (filas = agregado, error medio
+# +0,01%, máximo 0,09%). Las reglas por descripción se aplicaron a todos los pares vistos en
+# 2018-01..2026-09; la columna `rule` del CSV dice qué regla generó cada fila.
+#
+# CAMBIAR `version` en cualquier cambio de este archivo o del CSV: va a `parametros` de cada
+# fila cargada, y es la única forma de saber con qué reglas se armó un valor.
+
+version = "2026.11.2"
+
+# Trámites que son ventas de 0km.
+tramites_validos = [
+    "INSCRIPCION INICIAL IMPORTADO",
+    "INSCRIPCION INICIAL NACIONAL",
+]
+
+# Trámites raros que NO son una venta de 0km: auto clásico, subasta (form. 05) e inscripciones
+# por dictamen/oficio. Son ~28 filas por mes (máximo 93 en 2018-2026).
+tramites_excluidos = [
+    "INSCRIPCION INICIAL AUTO CLASICO",
+    "INSCRIPCION INICIAL FORM. 05 SUB. SIN CERTIFICADO",
+    "INSCRIPCION INICIAL FORM. 05 SUB. P/DOMINIO",
+    "INSCRIPCION INICIAL FORM. 05 SUB. P/CERTIF.",
+    "INSCRIPCION INICIAL NACIONAL X DICTAMEN/OFICIO/CERTIF.ANT.",
+    "INSCRIPCION INICIAL IMPORTADO X DICTAMEN/OFICIO/CERTIF.ANT.",
+]
+
+# Umbral de desconocidos por mes: falla si las filas desconocidas (tipo o trámite) superan
+# max(filas_min, fraccion x filas del mes).
+#   - 0,05% de un mes típico (~45.000 filas) son ~22 filas. Un tipo nuevo con volumen real
+#     (una carrocería que la DNRPA renombra, un trámite nuevo de 0km) mueve cientos o miles de
+#     filas y lo cruza enseguida.
+#   - El piso de 10 filas absorbe la cola larga: en 2018-2026 hay 26 pares con 1 a 3 filas en
+#     todo el período, entre los trámites válidos (carrocerías escritas a mano). Que fallen todos los
+#     meses sería ruido, y su efecto en el total (<0,05%) es un orden de magnitud menor que la
+#     diferencia de nivel con SIOMAA.
+#   - Es más estricto que el control contra el agregado (0,5%), a propósito: ese control no ve
+#     un error de clasificación, sólo de conteo.
+[desconocidos]
+fraccion = 0.0005
+filas_min = 10
+
+# Chasis livianos: pick-ups, Sprinter, Daily, Transit/Master, etc. carrozados como chasis o
+# camión son comercial liviano (así los cuenta SIOMAA). EDAILY = Iveco eDaily (eléctrico).
+# Versión 2026.11.2 (bordes de palabra): respecto de 2026.11.1 cambian 3 filas de 2018-2026, grúas
+# XCMG XCT60 que pasan de comercial liviano a comercial pesado.
+[[overrides]]
+descripcion = "CHASIS|CAMION"
+modelo = "\\b(?:HILUX|RANGER|AMAROK|S10|S-10|NAVARA|FRONTIER|L200|TORO|STRADA|SAVEIRO|MAVERICK|ALASKAN|D-MAX|DMAX|T60|TUNLAND|POER|HUNTER|KAMA|SPRINTER|DAILY|EDAILY|TRANSIT|MASTER|BOXER|JUMPER|DUCATO|HIACE)\\b"
+segment = "comercial_liviano"
+note = "chasis liviano por modelo"
+
+# Ómnibus completos que la DNRPA anota como "TRANS.DE PASAJEROS": comercial pesado por marca.
+[[overrides]]
+descripcion = "TRANS\\.DE PASAJEROS"
+modelo = "\\b(?:KING LONG|SCANIA|VOLVO|MARCOPOLO|BUSSCAR|ZHONGTONG|YUTONG|HIGER|GOLDEN|MODASA|IRIZAR|AGRALE|METALSUR)\\b"
+segment = "comercial_pesado"
+note = "omnibus por marca"
+
+# Toyota Etios Aibo (furgón derivado de auto) anotado como "UTILITARIO", que en el resto son
+# UTV/side-by-side (excluidos).
+[[overrides]]
+descripcion = "^UTILITARIO$"
+modelo = "\\bETIOS\\b"
+segment = "comercial_liviano"
+note = "Etios Aibo"

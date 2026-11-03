@@ -27,8 +27,6 @@ QUÉ NO PASA POR ACÁ, a propósito:
     Reintentar adentro de un barrido multiplica el peor caso por el largo del barrido:
     `automotriz.find_prensa` mira hasta 60 ids, y a 4 intentos x 90 s de timeout un caído de la
     fuente pasaría de ~2 minutos a ~6,6 horas. El barrido ya tolera que un id no conteste.
-  - `patentamientos`, que habla con la API de mail.tm y ya tiene su propio loop de polling con
-    tolerancia a fallas.
 
 El default de `verify` es True a propósito, aunque casi todas las fuentes .gob.ar necesiten
 False: si alguien agrega un call site y se olvida del parámetro, el error es quedarse corto de

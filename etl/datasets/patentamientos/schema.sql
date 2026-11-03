@@ -1,11 +1,16 @@
--- Patentamientos 0km del mercado 4W (SIOMAA), formato LONG: una serie por categoría
--- del mercado (autos, comerciales, total, ...), cada una con su propia desest X-13.
+-- Patentamientos 0km del mercado 4W, formato LONG: una serie por segmento del mercado
+-- (autos, comerciales, total, ...), cada una con su propia desest X-13.
 -- Modelo append-only: cada corrida inserta un snapshot nuevo con su ingested_at; nunca
--- se pisa un dato. Todo sale del PDF mensual de SIOMAA (Tabla 1, "Resumen del mercado").
+-- se pisa un dato.
+--
+-- Fuente: microdatos de inscripciones iniciales de la DNRPA (2018-01 en adelante, fuente =
+-- 'dnrpa inscripciones iniciales', URL del recurso y versión del mapeo en `parametros`).
+-- Hasta la recarga pendiente (load-history -> purge_siomaa, ver README) la tabla tiene el
+-- informe de SIOMAA (2022-01..2026-10). La recarga las tapa en _actual con 'definitivo' más
+-- nuevos, y purge_siomaa las borra después, con backup.
 --
 -- Fuente distinta de `automotriz` (ADEFA = producción/ventas/expo de fábrica): acá son
--- registraciones (patentamientos). Sólo se guardan las UNIDADES del mes por categoría;
--- las variaciones/acumulados del PDF son recalculables y no se persisten.
+-- registraciones (patentamientos). Sólo se guardan las UNIDADES del mes por segmento.
 
 create table if not exists etl_patentamientos (
   id          bigint generated always as identity primary key,
@@ -14,9 +19,9 @@ create table if not exists etl_patentamientos (
                  'otros_pesados','autos_cl','autos_cl_cp')),
   date        date   not null,                 -- primer día del mes del informe
   valor       double precision,                -- unidades patentadas en el mes
-  estado      text,                            -- NULL=histórico (backfill PDFs) / definitivo (run mensual: SIOMAA publica el dato final) / desestacionalizado (X-13)
-  fuente      text,                            -- nombre del informe SIOMAA / 'census x13'
-  parametros  jsonb,                           -- solo en desest: parámetros de la corrida X-13
+  estado      text,                            -- definitivo (DNRPA; una revisión es un snapshot nuevo) / NULL (histórico SIOMAA) / desestacionalizado (X-13)
+  fuente      text,                            -- 'dnrpa inscripciones iniciales' / informe SIOMAA (viejo) / 'census x13'
+  parametros  jsonb,                           -- DNRPA: url, recurso, mapeo_version, control vs agregado; desest: corrida X-13
   ingested_at timestamptz not null default now()
 );
 -- Upgrade idempotente para bases ya creadas sin esta columna.
@@ -31,9 +36,10 @@ create unique index if not exists etl_patentamientos_desest_uq
   on etl_patentamientos (serie, date)
   where estado = 'desestacionalizado';
 
--- Serie observada "actual" por (serie, mes): último snapshot, excluyendo la desest. El
--- mensual ('definitivo', el dato final que publica SIOMAA) tiene prioridad sobre el
--- histórico del backfill (NULL) para los meses que ambos cubran.
+-- Serie observada "actual" por (serie, mes): último snapshot, excluyendo la desest.
+-- 'definitivo' tiene prioridad sobre NULL y, dentro de cada estado, gana el ingested_at más
+-- nuevo. Así la DNRPA (cargada después) tapa a SIOMAA sin borrar nada, y una revisión de la
+-- DNRPA tapa a la versión anterior.
 create or replace view etl_patentamientos_actual as
 select distinct on (serie, date)
     serie, date, valor, estado, fuente, ingested_at

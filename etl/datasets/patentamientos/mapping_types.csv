@@ -1,0 +1,152 @@
+tipo_codigo,tipo_descripcion,segment,rule,n_2018_2026
+05,SEDAN 5 PUERTAS,autos,carroceria de auto (SUV/todo terreno cuenta como auto),1028168
+20,PICK-UP,comercial_liviano,pick-up (incluye pick-up carrozada),632646
+04,RURAL 5 PUERTAS,autos,carroceria de auto (SUV/todo terreno cuenta como auto),594853
+17,SEDAN 5 PUERTAS,autos,carroceria de auto (SUV/todo terreno cuenta como auto),379307
+12,SEDAN 4 PUERTAS,autos,carroceria de auto (SUV/todo terreno cuenta como auto),342994
+02,SEDAN 4 PUERTAS,autos,carroceria de auto (SUV/todo terreno cuenta como auto),320471
+82,PICK-UP CABINA DOBLE,comercial_liviano,pick-up (incluye pick-up carrozada),234706
+22,FURGON,comercial_liviano,furgon/furgoneta/combi de cualquier porte,169699
+14,RURAL 4/5 PUERTAS,autos,carroceria de auto (SUV/todo terreno cuenta como auto),101852
+10,TODO TERRENO,autos,carroceria de auto (SUV/todo terreno cuenta como auto),93762
+31,SEMIRREMOLQUE,otros_pesados,semirremolque (incluye bitren),54814
+40,TODO TERRENO,autos,carroceria de auto (SUV/todo terreno cuenta como auto),40651
+13,FURGON,comercial_liviano,furgon/furgoneta/combi de cualquier porte,38665
+26,CHASIS CON CABINA,comercial_pesado,chasis de camion/omnibus; chasis livianos por override de modelo,33327
+92,TRACTOR C/CABINA DORMITORIO,comercial_pesado,tractor de carretera,32379
+30,FURGONETA,comercial_liviano,furgon/furgoneta/combi de cualquier porte,30666
+30,ACOPLADO,otros_pesados,acoplado/remolque/carreton,29387
+17,CHASIS C/CABINA,comercial_pesado,chasis de camion/omnibus; chasis livianos por override de modelo,28139
+80,PICK-UP CABINA SIMPLE,comercial_liviano,pick-up (incluye pick-up carrozada),19580
+94,TRACTOR C/ CABINA DORMITORIO,comercial_pesado,tractor de carretera,16070
+25,CHASIS SIN CABINA,comercial_pesado,chasis de camion/omnibus; chasis livianos por override de modelo,12816
+16,CHASIS S/CABINA,comercial_pesado,chasis de camion/omnibus; chasis livianos por override de modelo,10052
+91,CHASIS C/CABINA DORMITORIO,comercial_pesado,chasis de camion/omnibus; chasis livianos por override de modelo,9425
+15,TRANS.DE PASAJEROS,comercial_liviano,"pasajeros sobre utilitario (Hiace, Transit, Sprinter); omnibus por override de marca",8500
+22,SEDAN 3 PUERTAS,autos,carroceria de auto (SUV/todo terreno cuenta como auto),8220
+93,CHASIS CON CABINA DORMITORIO,comercial_pesado,chasis de camion/omnibus; chasis livianos por override de modelo,8062
+91,MIDIBUS,comercial_liviano,"pasajeros sobre utilitario (Hiace, Transit, Sprinter); omnibus por override de marca",6321
+21,COUPE,autos,carroceria de auto (SUV/todo terreno cuenta como auto),4881
+32,CASA RODANTE,excluido,casa rodante: sumarla sobrepasa otros_pesados ~7%,3802
+90,MINIBUS (O MICROOMNIBUS),comercial_liviano,"pasajeros sobre utilitario (Hiace, Transit, Sprinter); omnibus por override de marca",3610
+55,UTILITARIO,excluido,UTV/side-by-side; Etios Aibo por override,2817
+84,ARENERO,excluido,cuatriciclo / arenero,2504
+27,SEMIRREMOLQUE,otros_pesados,semirremolque (incluye bitren),2491
+14,CAMION,comercial_pesado,carroceria de camion; livianos por override de modelo,1900
+81,PICK-UP CABINA Y MEDIA,comercial_liviano,pick-up (incluye pick-up carrozada),1651
+38,TRAILER (CAT.O1),excluido,trailer liviano O1 / gastronomico: fuera de SIOMAA,1568
+C4,PICK-UP CARROZADA,comercial_liviano,pick-up (incluye pick-up carrozada),1503
+26,DESCAPOTABLE,autos,carroceria de auto (SUV/todo terreno cuenta como auto),1243
+99,CHASIS CON CABINA DOBLE,comercial_pesado,chasis de camion/omnibus; chasis livianos por override de modelo,1226
+75,CAMION AUTOBOMBA,comercial_pesado,carroceria de camion; livianos por override de modelo,1103
+36,SEMIRREMOLQUE BITREN T,otros_pesados,semirremolque (incluye bitren),1061
+35,SEMIRREMOLQUE BITREN D,otros_pesados,semirremolque (incluye bitren),966
+34,CARRETON,otros_pesados,acoplado/remolque/carreton,697
+43,CUADRICICLO PESADO PASAJ-L7B,excluido,cuatriciclo / arenero,636
+12,FAMILIAR,autos,carroceria de auto (SUV/todo terreno cuenta como auto),578
+28,TRACTOR DE CARRETERA,comercial_pesado,tractor de carretera,494
+01,SEDAN 2 PUERTAS,autos,carroceria de auto (SUV/todo terreno cuenta como auto),449
+,SIN ESPECIFICACION,excluido,"residual: sin especificacion, artesanal, microauto electrico, ambulancia, etc.",416
+57,CAMION GRUA,comercial_pesado,carroceria de camion; livianos por override de modelo,367
+58,CAMION HORMIGONERO,comercial_pesado,carroceria de camion; livianos por override de modelo,321
+39,REMOLQUE GASTRONOMICO,excluido,trailer liviano O1 / gastronomico: fuera de SIOMAA,314
+79,CONVERTIBLE,autos,carroceria de auto (SUV/todo terreno cuenta como auto),289
+A8,CAMION CISTERNA,comercial_pesado,carroceria de camion; livianos por override de modelo,282
+41,FAMILIAR,autos,carroceria de auto (SUV/todo terreno cuenta como auto),190
+29,TRACTOR DE CARRETERA,comercial_pesado,tractor de carretera,189
+90,CAMION C/CABINA DORMITORIO,comercial_pesado,carroceria de camion; livianos por override de modelo,181
+54,VOLQUETE,comercial_pesado,carroceria de camion; livianos por override de modelo,129
+44,CUADRICICLO PESADO CARGA-L7B,excluido,cuatriciclo / arenero,122
+98,SEDAN 3 PUERTAS CON PORTON,autos,carroceria de auto (SUV/todo terreno cuenta como auto),83
+42,CUADRICICLO LIGERO L6(B),excluido,cuatriciclo / arenero,76
+08,REMOLQUE,otros_pesados,acoplado/remolque/carreton,71
+23,CAMION,comercial_pesado,carroceria de camion; livianos por override de modelo,68
+33,CASA RODANTE C/MOTOR,excluido,casa rodante: sumarla sobrepasa otros_pesados ~7%,64
+11,PICK-UP,comercial_liviano,pick-up (incluye pick-up carrozada),62
+B9,UNIDAD DE BOMBEROS,comercial_pesado,carroceria de camion; livianos por override de modelo,57
+A2,ARTESANAL REPLICA,excluido,"residual: sin especificacion, artesanal, microauto electrico, ambulancia, etc.",52
+20,SIN ESPECIFICACION,excluido,"residual: sin especificacion, artesanal, microauto electrico, ambulancia, etc.",47
+14,SIN ESPECIFICACION,excluido,"residual: sin especificacion, artesanal, microauto electrico, ambulancia, etc.",44
+70,AMBULANCIA,excluido,"residual: sin especificacion, artesanal, microauto electrico, ambulancia, etc.",33
+17,SIN ESPECIFICACION,excluido,"residual: sin especificacion, artesanal, microauto electrico, ambulancia, etc.",28
+D6,VEHICULO ELECTRICO,excluido,"residual: sin especificacion, artesanal, microauto electrico, ambulancia, etc.",27
+37,COMPENSADOR DE CARGA,otros_pesados,acoplado/remolque/carreton,18
+C7,VEHICULO URBANO ELECTRICO,excluido,"residual: sin especificacion, artesanal, microauto electrico, ambulancia, etc.",14
+76,CASA RODANTE S/MOTOR,excluido,casa rodante: sumarla sobrepasa otros_pesados ~7%,13
+18,SEDAN 3 PUERTAS,autos,carroceria de auto (SUV/todo terreno cuenta como auto),10
+B1,VEHICULO ESPECIAL,excluido,"residual: sin especificacion, artesanal, microauto electrico, ambulancia, etc.",10
+E6,CAMION CON CAJA BASCULANTE,comercial_pesado,carroceria de camion; livianos por override de modelo,8
+60,BARREDORA,comercial_pesado,carroceria de camion; livianos por override de modelo,7
+C2,VEHICULO DE USO TACTICO,excluido,"residual: sin especificacion, artesanal, microauto electrico, ambulancia, etc.",7
+93,TRACTOR TERMINAL PORTUARIA,excluido,"residual: sin especificacion, artesanal, microauto electrico, ambulancia, etc.",6
+03,RURAL 3 PUERTAS,autos,carroceria de auto (SUV/todo terreno cuenta como auto),5
+18,MOTONETA / SCOOTER,excluido,"residual: sin especificacion, artesanal, microauto electrico, ambulancia, etc.",4
+40,SIN ESPECIFICACION,excluido,"residual: sin especificacion, artesanal, microauto electrico, ambulancia, etc.",3
+74,ANTIGUO,excluido,"residual: sin especificacion, artesanal, microauto electrico, ambulancia, etc.",3
+A3,ARTESANAL INEDITO,excluido,"residual: sin especificacion, artesanal, microauto electrico, ambulancia, etc.",3
+,CASA RODANTE,excluido,casa rodante: sumarla sobrepasa otros_pesados ~7%,2
+,SEMIRREMOLQUE,otros_pesados,semirremolque (incluye bitren),2
+12,SIN ESPECIFICACION,excluido,"residual: sin especificacion, artesanal, microauto electrico, ambulancia, etc.",2
+45,UTILITARIO ELECTRICO,excluido,"residual: sin especificacion, artesanal, microauto electrico, ambulancia, etc.",2
+73,BIPLAZA,autos,carroceria de auto (SUV/todo terreno cuenta como auto),2
+88,PISA NIEVE,excluido,"residual: sin especificacion, artesanal, microauto electrico, ambulancia, etc.",2
+A2,CAMION CON CABINA DOBLE,comercial_pesado,carroceria de camion; livianos por override de modelo,2
+,ACOPLADO,otros_pesados,acoplado/remolque/carreton,1
+,CAMION,comercial_pesado,carroceria de camion; livianos por override de modelo,1
+,FURGON,comercial_liviano,furgon/furgoneta/combi de cualquier porte,1
+,SEDAN 5 PUERTAS,autos,carroceria de auto (SUV/todo terreno cuenta como auto),1
+,SEMV21.,excluido,"residual: sin especificacion, artesanal, microauto electrico, ambulancia, etc.",1
+,TODO TERRENO,autos,carroceria de auto (SUV/todo terreno cuenta como auto),1
+11,SEDAN 2 PUERTAS,autos,carroceria de auto (SUV/todo terreno cuenta como auto),1
+18,SCOOTER,excluido,"residual: sin especificacion, artesanal, microauto electrico, ambulancia, etc.",1
+21,FURGONETA O UTILITARIO,comercial_liviano,furgon/furgoneta/combi de cualquier porte,1
+22,SIN ESPECIFICACION,excluido,"residual: sin especificacion, artesanal, microauto electrico, ambulancia, etc.",1
+24,LIMOUSINE,autos,carroceria de auto (SUV/todo terreno cuenta como auto),1
+26,SIN ESPECIFICACION,excluido,"residual: sin especificacion, artesanal, microauto electrico, ambulancia, etc.",1
+37,AUTOELEVADORA,excluido,"residual: sin especificacion, artesanal, microauto electrico, ambulancia, etc.",1
+38,CARGADORA,excluido,"residual: sin especificacion, artesanal, microauto electrico, ambulancia, etc.",1
+41,COMPACTADORA,comercial_pesado,carroceria de camion; livianos por override de modelo,1
+D7,QUITANIEVE,comercial_pesado,carroceria de camion; livianos por override de modelo,1
+01,COUPE SEDAN 2 PUERTAS,autos,carroceria de auto (SUV/todo terreno cuenta como auto),0
+02,AUTOMOVIL,autos,carroceria de auto (SUV/todo terreno cuenta como auto),0
+02,SEDAN,autos,carroceria de auto (SUV/todo terreno cuenta como auto),0
+02,SEDAN 5 PUERTAS,autos,carroceria de auto (SUV/todo terreno cuenta como auto),0
+05,AUTOMOVIL,autos,carroceria de auto (SUV/todo terreno cuenta como auto),0
+10,JEEP,autos,carroceria de auto (SUV/todo terreno cuenta como auto),0
+10,STATION WAGON,autos,carroceria de auto (SUV/todo terreno cuenta como auto),0
+12,AUTOMOVIL,autos,carroceria de auto (SUV/todo terreno cuenta como auto),0
+12,SEDAN 2 PTAS,autos,carroceria de auto (SUV/todo terreno cuenta como auto),0
+14,CAMION CARGA,comercial_pesado,carroceria de camion; livianos por override de modelo,0
+14,CAMION CARGA 6X6,comercial_pesado,carroceria de camion; livianos por override de modelo,0
+14,CAMION CISTERNA,comercial_pesado,carroceria de camion; livianos por override de modelo,0
+14,CAMION VOLCADOR 4X4,comercial_pesado,carroceria de camion; livianos por override de modelo,0
+14,GRUA,comercial_pesado,carroceria de camion; livianos por override de modelo,0
+17,CAMION,comercial_pesado,carroceria de camion; livianos por override de modelo,0
+17,SEDAN 4 PUERTAS,autos,carroceria de auto (SUV/todo terreno cuenta como auto),0
+21,COUPE 2 PUERTAS,autos,carroceria de auto (SUV/todo terreno cuenta como auto),0
+21,COUPE CONVERTIBLE,autos,carroceria de auto (SUV/todo terreno cuenta como auto),0
+21,TUDOR,autos,carroceria de auto (SUV/todo terreno cuenta como auto),0
+22,COUPE,autos,carroceria de auto (SUV/todo terreno cuenta como auto),0
+22,FURGON VIDRIADO C/ASIENTOS,comercial_liviano,furgon/furgoneta/combi de cualquier porte,0
+22,PICK UP CABINA DOBLE,comercial_liviano,pick-up (incluye pick-up carrozada),0
+22,SEDAN 2 PUERTAS,autos,carroceria de auto (SUV/todo terreno cuenta como auto),0
+22,SEDAN 5 PUERTAS,autos,carroceria de auto (SUV/todo terreno cuenta como auto),0
+23,CAMION 4X4,comercial_pesado,carroceria de camion; livianos por override de modelo,0
+23,CAMION CARGA,comercial_pesado,carroceria de camion; livianos por override de modelo,0
+23,CAMION TRACTOR,comercial_pesado,tractor de carretera,0
+23,CAMION UNIMOG,comercial_pesado,carroceria de camion; livianos por override de modelo,0
+24,COMBI 3550,comercial_liviano,furgon/furgoneta/combi de cualquier porte,0
+26,COUPE,autos,carroceria de auto (SUV/todo terreno cuenta como auto),0
+26,COUPE CONVERTIBLE,autos,carroceria de auto (SUV/todo terreno cuenta como auto),0
+30,FURGON,comercial_liviano,furgon/furgoneta/combi de cualquier porte,0
+34,AUTOMOVIL,autos,carroceria de auto (SUV/todo terreno cuenta como auto),0
+34,AUTOMÓVIL,autos,carroceria de auto (SUV/todo terreno cuenta como auto),0
+34,MICROCOCHE,autos,carroceria de auto (SUV/todo terreno cuenta como auto),0
+34,PHAETON,autos,carroceria de auto (SUV/todo terreno cuenta como auto),0
+34,PL17 SEDAN 4 PUERTAS,autos,carroceria de auto (SUV/todo terreno cuenta como auto),0
+34,ROADSTER,autos,carroceria de auto (SUV/todo terreno cuenta como auto),0
+34,SEDAN,autos,carroceria de auto (SUV/todo terreno cuenta como auto),0
+34,SIN ESPECIFICACION,excluido,"residual: sin especificacion, artesanal, microauto electrico, ambulancia, etc.",0
+34,SPORT,autos,carroceria de auto (SUV/todo terreno cuenta como auto),0
+34,TOURING,autos,carroceria de auto (SUV/todo terreno cuenta como auto),0
+74,AUTOMOVIL,autos,carroceria de auto (SUV/todo terreno cuenta como auto),0
