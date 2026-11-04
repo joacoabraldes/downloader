@@ -189,7 +189,7 @@ dataset:
 
 ### Series diarias (BCRA)
 
-Además de los datasets mensuales de arriba, hay un **carril diario** (primer y único por ahora):
+Además de los datasets mensuales de arriba, hay un **carril diario** (`reservas_pasivos`, `fob_granos` y `embi`):
 
 | Comando | Tabla | Dimensión (nombres) | Fuente |
 |---|---|---|---|
@@ -207,6 +207,23 @@ siendo 100% mensual). Ver `INTEGRATION.md`, sección *Series diarias*.
 > El parser saltea las filas **aún no publicadas** (el BCRA carga la fila del día con casi todo en
 > 0): usa las reservas totales (`cd 246`, nunca 0 en 30 años) como ancla. Los ceros legítimos de
 > las demás series (p.ej. un monto de vencimiento sin vencimiento ese día) se conservan.
+
+| Comando | Tabla | Dimensión (nombres) | Fuente |
+|---|---|---|---|
+| `embi` | `etl_embi` | `etl_embi_series` | **.xlsx BCRD** `Serie_Historica_Spread_del_EMBI.xlsx` (URL fija, `openpyxl`) |
+
+`embi` trae los **spreads del EMBI Global Diversified** de J.P. Morgan ("riesgo país"), **diarios**
+desde 2007-10-29: el índice global, el subíndice latinoamericano y 17 países (19 series), de la
+planilla histórica que publica el Banco Central de la República Dominicana. Se guardan en
+**puntos básicos** (la planilla los trae en puntos porcentuales: x100, 2 decimales). La columna
+`RD-LATINO` de la planilla es una resta (REP DOM − LATINO) y **no** se ingesta. Cada corrida baja
+la planilla entera (~1 MB) y escribe sólo lo nuevo o revisado; no se desestacionaliza.
+
+> **Validación estricta.** Un encabezado esperado que falta o cambió de nombre, un título que no
+> nombra al EMBI Global Diversified, una fecha repetida o más de 20 celdas con texto: la corrida
+> falla **sin cargar nada**. Una columna **nueva** no se ingesta (puede ser otra derivada como
+> RD-LATINO): las series conocidas se cargan igual y la corrida queda en falla hasta sumarla a
+> `config.SERIES` y al seed de la dimensión. El CDN del BCRD cachea: se pide con `?v=<epoch>`.
 
 ### Series semanales (MAGyP)
 
@@ -360,7 +377,7 @@ X-13 no puede ajustarlas; quedan solo como serie observada.
 etl/
   series_desest.toml   CUADRO: qué series desestacionaliza cada dataset y con qué parámetros X-13
   schema_unified.sql   vistas series_actual / series_desest (unen los datasets mensuales)
-  schema_daily.sql     vista series_diarias_actual (une los datasets diarios; hoy solo reservas_pasivos)
+  schema_daily.sql     vista series_diarias_actual (une los datasets diarios: reservas_pasivos, fob_granos, embi)
   schema_estimaciones.sql  vista estimaciones_actual (une las 4 fuentes de estimaciones de cultivos)
   core/        db.py (conexión + insert/dedup genérico)  ·  seasonal.py (X-13)
                desest_params.py (lee el cuadro y arma los jobs de desest)
@@ -626,6 +643,11 @@ jueves (día 17 al 24) y el ICG un lunes (día 22 al 28).
 # las dos horas posibles y la hace entrar el mismo dia.
 0  9 *          * * /home/jmt/dev/downloader/scripts/run_etl.sh cot
 0 18 *          * 5 /home/jmt/dev/downloader/scripts/run_etl.sh cot
+# Diario (spreads del EMBI, planilla del BCRD). Un GET de ~1 MB; baja la historia entera y escribe
+# solo lo nuevo o revisado. OJO con el horario: el 2026-11-04 la planilla se actualizo a las 11:04
+# ART (Last-Modified) con el dato del dia anterior, asi que la pasada de las 11:00 puede ver todavia
+# el archivo de la vispera. El umbral de frescura (8 dias, etl_embi_series) ya lo contempla.
+0 11 *          * 1-5 /home/jmt/dev/downloader/scripts/run_etl.sh embi
 ```
 > Los jobs pasan por **`scripts/run_etl.sh`**, que hace el `cd` al repo, escribe
 > `/home/jmt/data/etls/<dataset>.log` y —sólo si la corrida falla— repite el final por stderr
@@ -673,7 +695,7 @@ Para consumir desde una app, tres vistas:
 | Vista | Para qué |
 |---|---|
 | `etl_control_ultima` | última corrida de cada dataset que alguna vez corrió |
-| **`etl_control_salud`** | los 22 datasets **siempre**, con dos veredictos: proceso y dato |
+| **`etl_control_salud`** | los 27 datasets **siempre**, con dos veredictos: proceso y dato |
 | `etl_datos_gob_salud` | frescura **por serie** de `datos_gob` (14 filas), con el umbral de cada una |
 
 ```sql
@@ -735,8 +757,8 @@ una columna `dataset`):
 - `series_actual`: serie observada actual de granos + cemento + automotriz + patentamientos + acero + aves + leche + bovinos + demanda_energia + hidrocarburos + ventas_combustibles + escrituras_caba + icc + icg + datos_gob.
 - `series_desest`: serie desestacionalizada de los nueve.
 
-Y para el **carril diario** (BCRA), una vista aparte que NO se mezcla con las mensuales:
-- `series_diarias_actual`: serie observada de los datasets diarios (hoy solo `reservas_pasivos`). Misma
+Y para el **carril diario** (BCRA, MAGyP, BCRD), una vista aparte que NO se mezcla con las mensuales:
+- `series_diarias_actual`: serie observada de los datasets diarios (`reservas_pasivos`, `fob_granos`, `embi`). Misma
   forma que `series_actual` (`dataset, serie, date, valor, estado, fuente, ingested_at`) pero
   `date` es fecha diaria real.
 

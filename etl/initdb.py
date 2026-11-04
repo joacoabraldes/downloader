@@ -22,7 +22,7 @@ MONTHLY = ["granos", "cemento", "automotriz", "patentamientos", "transferencias"
            "ventas_combustibles", "refinacion", "escrituras_caba", "icc", "icg", "datos_gob",
            "comex"]
 # Datasets diarios: gatean la vista unificada series_diarias_actual (carril separado).
-DAILY = ["reservas_pasivos", "fob_granos"]
+DAILY = ["reservas_pasivos", "fob_granos", "embi"]
 # Datasets semanales: sin vista unificada de carril (los de estimaciones entran a
 # `estimaciones_actual`, ver apply_estimaciones). Su grano no es comparable con el de las
 # otras series (compras_granos mezcla flujo semanal con acumulados de campaña; cot son posiciones
@@ -73,22 +73,25 @@ def apply_daily_unified(conn) -> bool:
 
 
 def apply_control_salud(conn) -> bool:
-    """`etl_control_salud`. Va DESPUÉS de los datasets: lee `etl_datos_gob_salud`.
+    """`etl_control_salud`. Va DESPUÉS de los datasets: lee `etl_datos_gob_salud` y `etl_embi_salud`.
 
     Es LA vista de alertas, así que tiene que existir después de cualquier init-db, incluido uno
-    parcial que no nombre a datos_gob: si falta su vista por serie, se aplica ese schema primero.
+    parcial que no nombre a datos_gob o a embi: si falta una de sus vistas por serie, se aplica
+    ese schema primero.
 
     Además se sincroniza la dimensión de datos_gob: el umbral `dias_max_dato` sólo lo escribe
     `sincronizar_dimension`, y sin eso un init-db sobre una base existente deja las 14 series en
-    `SIN_UMBRAL` —falsa alarma de DATO_VIEJO— hasta la próxima corrida del ETL.
+    `SIN_UMBRAL` —falsa alarma de DATO_VIEJO— hasta la próxima corrida del ETL. La de embi no
+    hace falta: su umbral viene en el seed de su schema.sql.
     """
     from etl.datasets.datos_gob.run import sincronizar_dimension
 
-    with conn.cursor() as cur:
-        cur.execute("select to_regclass('etl_datos_gob_salud') is not null")
-        existe = cur.fetchone()[0]
-    if not existe:
-        apply_schema(conn, "datos_gob")
+    for vista, dataset in (("etl_datos_gob_salud", "datos_gob"), ("etl_embi_salud", "embi")):
+        with conn.cursor() as cur:
+            cur.execute("select to_regclass(%s) is not null", (vista,))
+            existe = cur.fetchone()[0]
+        if not existe:
+            apply_schema(conn, dataset)
     sincronizar_dimension(conn)
     return apply_sql_file(conn, CONTROL_SALUD_SCHEMA, "control     -> etl_control_salud")
 

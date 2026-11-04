@@ -1,12 +1,12 @@
 -- Salud de los ETLs: `etl_control_salud`, una fila por dataset, lista para alertar.
 --
 -- Separada de `schema_control.sql` por el ORDEN de `init-db`: esa tabla de control se aplica
--- antes que los datasets (no depende de ninguno), pero esta vista lee `etl_datos_gob_salud`, que
--- la crea `etl/datasets/datos_gob/schema.sql`. `etl/initdb.py` la aplica AL FINAL, después de los
--- schemas de los datasets, y sólo si esa vista ya existe (en una base nueva inicializada sin
--- datos_gob se saltea con aviso, hasta el próximo `init-db` que lo incluya).
+-- antes que los datasets (no depende de ninguno), pero esta vista lee `etl_datos_gob_salud` y
+-- `etl_embi_salud`, que las crean `etl/datasets/datos_gob/schema.sql` y `etl/datasets/embi/schema.sql`.
+-- `etl/initdb.py` la aplica AL FINAL, después de los schemas de los datasets, y si falta alguna de
+-- esas dos vistas aplica antes el schema de su dataset.
 --
--- LA vista para la app: los 26 datasets SIEMPRE, hayan corrido o no.
+-- LA vista para la app: los 27 datasets SIEMPRE, hayan corrido o no.
 --
 --   select * from etl_control_salud where estado <> 'ok';        -- el PROCESO esta roto
 --   select * from etl_control_salud where estado_dato <> 'ok';   -- la FUENTE dejo de publicar
@@ -185,15 +185,21 @@ with esperado(dataset, horas_max, dias_max_dato) as (values
                                      --   24/09): edad normal del dato el viernes ~2 d, hasta ~9 d
                                      --   antes del proximo. 17 = una semana sin PAS + margen.
                                      --   UMBRAL ESTIMADO, no medido (receso de verano sin ver).
-    ('fob_granos',      80,   6)    -- cron L-V -> fin de semana ~71 h
+    ('fob_granos',      80,   6),   -- cron L-V -> fin de semana ~71 h
                                      --   dato: la fuente publica el precio FOB del dia habil ese mismo dia y el
                                      --   ETL corre a la mañana siguiente -> lag normal 1 dia, 3 si el ultimo dia
                                      --   con datos fue viernes. 3 + margen = 6. UMBRAL ESTIMADO, no medido:
                                      --   reajustar con corridas incrementales reales. Ojo: `ultimo_dato` es el
                                      --   MAX sobre los cuatro granos, asi que no detecta un grano individual
                                      --   congelado -- solo el corte total.
+    ('embi',             80, null)  -- cron L-V 11:00 -> fin de semana ~72 h, como los otros diarios
+                                     --   dato: SIN umbral de dataset, igual que datos_gob. Se controla POR
+                                     --   SERIE en `etl_embi_salud` (umbral `dias_max_dato` = 8 en el seed de
+                                     --   etl_embi_series, la cuenta esta en embi/schema.sql) y entra por el
+                                     --   CTE `por_serie`. El max(date) del dataset es ciego a un pais
+                                     --   congelado: `global` sigue avanzando. UMBRAL ESTIMADO, no medido.
 )
--- Datasets con control de frescura POR SERIE. Uno solo hoy: datos_gob. Para esos, `estado_dato`
+-- Datasets con control de frescura POR SERIE: datos_gob y embi. Para esos, `estado_dato`
 -- NO sale de `ultimo_dato` vs `dias_max_dato` del dataset sino de sus series: DATO_VIEJO si
 -- cualquiera no esta en 'ok', y `series_no_ok` dice cuales. El detalle (dias, umbral, estado de
 -- cada una) esta en la vista por serie del dataset.
@@ -202,6 +208,11 @@ with esperado(dataset, horas_max, dias_max_dato) as (values
            array_agg(serie || ':' || estado_dato order by serie)
              filter (where estado_dato <> 'ok')
     from etl_datos_gob_salud
+    union all
+    select 'embi'::text,
+           array_agg(serie || ':' || estado_dato order by serie)
+             filter (where estado_dato <> 'ok')
+    from etl_embi_salud
 )
 , salud as (
     select e.dataset,

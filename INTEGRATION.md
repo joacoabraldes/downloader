@@ -37,6 +37,7 @@ filas por `(serie, mes)`. Para consumir hay **dos vistas por dataset** que ya re
 | `comex` | `etl_comex` + dimensión `etl_comex_series` | `etl_comex_actual` | `etl_comex_desest` (sólo las 6 de cantidad) |
 | `compras_granos` | `etl_compras_granos` | `etl_compras_granos_actual` | — (semanal, no se desestacionaliza) |
 | `fob_granos` | `etl_fob_granos` | `etl_fob_granos_diario` / `etl_fob_granos_mensual` | — (diario, no se desestacionaliza) |
+| `embi` | `etl_embi` + dimensión `etl_embi_series` | `etl_embi_actual` | — (diario, no se desestacionaliza) |
 | `cot` | `etl_cot` | `etl_cot_actual` / `etl_cot_neto` | — (semanal, no se desestacionaliza) |
 | `estimaciones_agricolas` | `etl_estimaciones_agricolas` + `etl_estimaciones_agricolas_releases` | `etl_estimaciones_agricolas_actual` | — (anual por campaña, no se desestacionaliza) |
 | `estimaciones_semanal` | `etl_estimaciones_semanal` + `etl_estimaciones_semanal_informes` | `etl_estimaciones_semanal_actual` | — (avance semanal de labores, no se desestacionaliza) |
@@ -68,7 +69,7 @@ order by date;
 
 ## Series diarias — carril separado
 
-Todo lo de arriba es **mensual**. Dos datasets son **diarios** y viven en un carril aparte para NO
+Todo lo de arriba es **mensual**. Tres datasets son **diarios** y viven en un carril aparte para NO
 mezclar frecuencias: `date` es la **fecha diaria real** (no el primer día del mes) y **no** aparecen
 en `series_actual` / `series_desest`.
 
@@ -76,6 +77,7 @@ en `series_actual` / `series_desest`.
 |---|---|---|---|---|
 | `reservas_pasivos` | `etl_reservas_pasivos` | `etl_reservas_pasivos_series` | `etl_reservas_pasivos_actual` | `series_diarias_actual` |
 | `fob_granos` | `etl_fob_granos` | `etl_fob_granos_diario` | `etl_fob_granos_actual` | `series_diarias_actual` |
+| `embi` | `etl_embi` | `etl_embi_series` | `etl_embi_actual` | `series_diarias_actual` |
 
 `fob_granos` tiene su propia sección más abajo (**`fob_granos` y el PRP de granos**): entra al
 carril diario por `etl_fob_granos_diario`, no por su `*_actual`, porque la tabla de hechos guarda
@@ -91,7 +93,7 @@ unificada necesita una sola serie por día.
   `tipo de cambio`), `grupo` (`reservas` / `pasivos` / `tipo_cambio`), `orden`.
 - **`etl_reservas_pasivos_actual`** = último snapshot por `(serie, date)` **con JOIN al catálogo**, así ya
   trae `cd_serie, codigo, nombre, unidad, grupo, date, valor, estado, fuente, ingested_at`.
-- **`series_diarias_actual`** une los datasets diarios (hoy solo `reservas_pasivos`) en la forma
+- **`series_diarias_actual`** une los datasets diarios (`reservas_pasivos`, `fob_granos`, `embi`) en la forma
   `dataset, serie, date, valor, estado, fuente, ingested_at`.
 
 Son 37 series: reservas internacionales (total + componentes, en USD), principales pasivos (base
@@ -115,6 +117,34 @@ order by orden;
 
 > Regla igual que en las mensuales: consumí las **vistas** (`etl_reservas_pasivos_actual` /
 > `series_diarias_actual`), nunca `etl_reservas_pasivos` cruda (append-only, varias filas por `serie/día`).
+
+### `embi` (riesgo país, planilla del BCRD)
+
+Spreads del **EMBI Global Diversified**, diarios desde 2007-10-29: índice global, subíndice
+latinoamericano y 17 países (19 series). Fuente: planilla histórica del Banco Central de la
+República Dominicana. Se actualiza L-V a las 11:00 con el dato del día hábil anterior.
+
+- **Consumir `etl_embi_actual`** (último snapshot por `serie, date`). `etl_embi` es el histórico
+  append-only y `etl_embi_series` la dimensión (`nombre`, `tipo` global/regional/pais, `pais_iso3`).
+- **Unidad: puntos básicos** (Argentina 787 = 7,87 pp en la planilla).
+- `date` = día hábil de mercado. Si una serie no tiene dato ese día, no hay fila. Bolivia, Costa
+  Rica, Guatemala, Honduras y Paraguay arrancan en 2012-2013.
+- Series: `global`, `latino`, `rep_dominicana`, `argentina`, `bolivia`, `brasil`, `chile`,
+  `colombia`, `costa_rica`, `ecuador`, `el_salvador`, `guatemala`, `honduras`, `mexico`,
+  `paraguay`, `peru`, `panama`, `uruguay`, `venezuela`.
+
+```sql
+-- Riesgo país de Argentina, últimos 5 días
+select date, valor as pb from etl_embi_actual
+where serie = 'argentina' order by date desc limit 5;
+
+-- Foto del último día, todas las series
+select nombre, valor as pb from etl_embi_actual
+where date = (select max(date) from etl_embi_actual where serie = 'global')
+order by orden;
+```
+
+Frescura por serie: `etl_embi_salud` (`estado_dato <> 'ok'` si el último dato tiene más de 8 días).
 
 ## Series semanales — carril separado
 
@@ -643,8 +673,9 @@ Para eso hay tres objetos de control:
 
 | Objeto | Grano | Para qué |
 |---|---|---|
-| `etl_control_salud` | una fila por dataset (los 22, hayan corrido o no) | **LA vista para alertar**: veredicto de proceso y de dato |
+| `etl_control_salud` | una fila por dataset (los 27, hayan corrido o no) | **LA vista para alertar**: veredicto de proceso y de dato |
 | `etl_datos_gob_salud` | una fila por serie de `datos_gob` (15) | cuál serie de `datos_gob` está vieja y por cuánto |
+| `etl_embi_salud` | una fila por serie de `embi` (19) | cuál serie del EMBI está vieja (ver *`embi`* en *Series diarias*) |
 | `etl_control_ejecucion` | una fila por corrida, ande o no | historial: fallas intermitentes, contadores completos |
 
 (`etl_control_ultima` es la última corrida de cada dataset; `etl_control_salud` la cruza con los
@@ -677,7 +708,7 @@ Columnas de `etl_control_salud`:
 
 | Columna | Significado |
 |---|---|
-| `dataset` | los 22, hayan corrido o no |
+| `dataset` | los 27, hayan corrido o no |
 | `estado_ultima_corrida` | `ok` / `falla` de la última ejecución |
 | `ultima_corrida` · `horas_desde` | cuándo terminó y hace cuántas horas |
 | `horas_max` | hueco legítimo máximo entre corridas, según la ventana del cron |
@@ -691,12 +722,12 @@ Columnas de `etl_control_salud`:
 `SIN_CORRER` significa que el cron dejó de disparar. `FALLA` significa que corrió y no pudo
 traer el dato (o parte de él).
 
-### Por dataset, salvo `datos_gob`, que va por serie
+### Por dataset, salvo `datos_gob` y `embi`, que van por serie
 
-En 21 de los 22 datasets, `estado_dato` compara `ultimo_dato` —el `max(date)` del dataset— contra
+En 25 de los 27 datasets, `estado_dato` compara `ultimo_dato` —el `max(date)` del dataset— contra
 un único `dias_max_dato`. Alcanza porque sus series comparten fuente y calendario.
 
-**`datos_gob` no**: son 15 series de organismos distintos, cada una con su calendario, y el
+**`datos_gob` no** (y `embi` tampoco, por el mismo motivo: ver más abajo): son 15 series de organismos distintos, cada una con su calendario, y el
 `max(date)` del dataset es ciego por construcción. `smvm` trae meses **futuros** (el salario
 mínimo se fija por decreto con meses de anticipación; hoy llega a 2027-04), así que ese máximo no
 envejece nunca; y aunque no estuviera, avanza en cuanto publica la serie más rápida, así que una
@@ -707,6 +738,10 @@ propio umbral, y `etl_control_salud` lo resume: la fila de `datos_gob` marca
 `estado_dato = 'DATO_VIEJO'` si **cualquier** serie no está en `ok`, y `series_no_ok` dice cuáles.
 Una alerta montada sobre `etl_control_salud` ve entonces una serie congelada sin tener que saber
 nada de `datos_gob`; para el detalle se baja a la vista por serie.
+
+`embi` usa el mismo mecanismo con `etl_embi_salud`: sus 19 series salen en la misma planilla, pero
+el `max(date)` del dataset lo empuja `global`, y un país congelado (que sale del índice o deja de
+cargarse) pasaría inadvertido. Umbral único de 8 días para las 19, en `etl_embi_series.dias_max_dato`.
 
 En la fila de `datos_gob`, `ultimo_dato` y `dias_dato` siguen siendo el máximo del dataset y son
 sólo informativos (`dias_dato` sale negativo por los meses futuros de `smvm`). No alertar sobre

@@ -13,7 +13,7 @@ Relevado contra el código el 2026-09-18. Si una línea no coincide, manda el c�
 - Env: `POSTGRES_*` (orden de prioridad: `DATABASE_URL` → `PG*` → `POSTGRES_*`), `X13PATH` y `WEBSHARE_AR_LIST_URL`.
   - `WEBSHARE_AR_LIST_URL` es la URL (con token secreto) de la lista Webshare `ip:puerto:usuario:contraseña`; se baja perezosamente al primer request y se cachea en `~/.cache/downloader/webshare_ar.txt` (0600), que se usa si la descarga falla. `etl/datasets/cemento/proxies.txt` sólo lista prefijos de host permitidos (filtra la lista; orden aleatorio). `source.ProxyPool` hace failover (tope 5 proxies por request) y deja fijo el primero que responde. UA `downloader-etl/1.0` (con el de requests afcp.info redirige a 0.0.0.0 -> `ClienteRechazado`). Errores siempre por `source.sanitize_error` (tapa credenciales y el token de la lista).
   - No hay `.env`: en el crontab hay un bloque propio de variables.
-- `load_history.py` existe solo en 14 datasets. datos_gob, transferencias, comex, icc, icg, refinacion, estimaciones_agricolas, estimaciones_semanal, estimaciones_mensual y bcba_pas hacen el backfill con el mismo `run`.
+- `load_history.py` existe solo en 14 datasets. datos_gob, transferencias, comex, icc, icg, refinacion, estimaciones_agricolas, estimaciones_semanal, estimaciones_mensual, bcba_pas y embi hacen el backfill con el mismo `run`.
 
 ## 2. Contrato de un dataset (`etl/datasets/<ds>/`)
 
@@ -57,6 +57,12 @@ Flags comunes: `--month YYYY-MM`, `--months-back N`, `--force`, `--no-desest`, `
     respaldo API no reescribe meses cuya fila vigente vino de un cuadro (`del_cuadro`).
 - `_desest`: último snapshot con `estado='desestacionalizado'`.
 - `bulk_insert` no deduplica. Lo usan comex y reservas_pasivos.
+- `embi` (planilla xlsx del BCRD, historia entera en cada corrida): lee el último snapshot de todas
+  las claves, compara en memoria con `db._changed` y manda nuevas Y cambiadas por un solo
+  `bulk_insert` (una transacción; ya se comparó, `insert_if_changed` repetiría el SELECT). Valor en
+  puntos básicos (pp x100, Decimal half-up a 2 decimales). Encabezado esperado faltante/renombrado
+  -> `FormatoInesperado`, no carga nada; columna nueva -> no se ingesta, `rep.error`, las conocidas
+  sí cargan. `RD-LATINO` (derivada) se ignora. Descarga con `?v=<epoch>` (cache-buster del CDN).
 - `estimaciones_agricolas` (sin `date`, base entera por release): lee una vez el último snapshot de
   todas las claves, compara en memoria con `db._changed`, claves nuevas por `bulk_insert` y cambiadas
   por `insert_if_changed`. Su `ultimo_dato` sale de `config.ULTIMO_DATO_SQL` (control.py lo respeta).
@@ -134,7 +140,7 @@ Hoy hay DOS lugares. Los dos son SQL, no Python.
   - `run.py` aborta si una serie está también en el toml.
 - Qué pasa por X-13:
   - Sí: granos (total/soja/girasol/mani, desde 2003), automotriz, cemento, patentamientos (desde 2022-12 con SIOMAA; 2018-01 con DNRPA tras la recarga pendiente), transferencias, acero, aves, leche, bovinos, demanda_energia, hidrocarburos (2 totales), ventas_combustibles (gasoil/nafta/glp/asfaltos), escrituras_caba (compraventa), datos_gob (4, sobre la real), comex (6 de cantidad).
-  - No: refinacion, icc, icg, reservas_pasivos, fob_granos, compras_granos, cot.
+  - No: refinacion, icc, icg, reservas_pasivos, fob_granos, embi, compras_granos, cot.
 - `redesest`:
   - Recalcula desde la base sin bajar nada de la web. Por default hace UPSERT.
   - `--clean` borra el carril antes de regenerar. Aborta sin borrar si no está X-13.
@@ -148,7 +154,8 @@ Hoy hay DOS lugares. Los dos son SQL, no Python.
   - Vive en `etl/schema_control_salud.sql`, NO en `schema_control.sql` (tabla + `etl_control_ultima`): lee `etl_datos_gob_salud`, así que `initdb.py` la aplica AL FINAL, después de los datasets, y la saltea con aviso si esa vista no existe (base nueva sin datos_gob).
   - `estado`: NUNCA_CORRIO / FALLA / SIN_CORRER / ok.
   - `estado_dato`: SIN_DATO / DATO_VIEJO / ok. Columna final `series_no_ok` (text[] `serie:ESTADO`).
-- El control del dato es por DATASET, salvo datos_gob, que va POR SERIE:
+- El control del dato es por DATASET, salvo datos_gob y embi, que van POR SERIE (CTE `por_serie`):
+  - embi: umbral `dias_max_dato` (8) en el SEED de `etl_embi_series` (schema.sql, sin sincronizar desde config); vista `etl_embi_salud`; `initdb.apply_control_salud` aplica el schema de embi si falta la vista.
   - `DIAS_MAX_DATO` en `datos_gob/config.py` (umbral por serie, medido y comentado) → `sincronizar_dimension` lo copia a `etl_datos_gob_series.dias_max_dato` en cada corrida.
   - Vista `etl_datos_gob_salud` (datos_gob/schema.sql): serie, ultimo_dato, dias, dias_max_dato, estado_dato (ok / DATO_VIEJO / SIN_DATO / SIN_UMBRAL). Las fechas futuras de `smvm` son legítimas: `dias` negativo.
   - En `etl_control_salud`, datos_gob tiene `dias_max_dato` NULL y `estado_dato = DATO_VIEJO` si cualquier serie no está en ok.

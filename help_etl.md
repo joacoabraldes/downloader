@@ -69,7 +69,7 @@ formato y el parser lo está ignorando sin lanzar excepción. Ese caso da `estad
 
 | Columna | Significado |
 |---|---|
-| `dataset` | Nombre del ETL. Aparecen los 22 siempre, hayan corrido o no. |
+| `dataset` | Nombre del ETL. Aparecen los 27 siempre, hayan corrido o no. |
 | `estado` | Salud del **proceso**: `ok`, `FALLA`, `SIN_CORRER` o `NUNCA_CORRIO`. |
 | `estado_ultima_corrida` | Resultado de la última ejecución: `ok` o `falla`. Vacío si nunca corrió. |
 | `ultima_corrida` | Fecha y hora en que terminó la última ejecución. |
@@ -78,9 +78,9 @@ formato y el parser lo está ignorando sin lanzar excepción. Ese caso da `estad
 | `ultimo_dato` | Período más reciente cargado en ese dataset después de esa corrida. |
 | `fallas` | Detalle de los errores. Vacío cuando la corrida fue exitosa. |
 | `dias_dato` | Días transcurridos desde `ultimo_dato` hasta hoy. |
-| `dias_max_dato` | Edad máxima que puede tener `ultimo_dato` sin que sea un problema. Vacío en `datos_gob`, que tiene un umbral por serie. |
+| `dias_max_dato` | Edad máxima que puede tener `ultimo_dato` sin que sea un problema. Vacío en `datos_gob` y `embi`, que tienen un umbral por serie. |
 | `estado_dato` | Frescura del **dato**: `ok`, `DATO_VIEJO` o `SIN_DATO`. |
-| `series_no_ok` | Sólo en `datos_gob`: las series fuera de `ok`, como `{serie:ESTADO,...}`. Vacío si están todas bien. |
+| `series_no_ok` | Sólo en `datos_gob` y `embi`: las series fuera de `ok`, como `{serie:ESTADO,...}`. Vacío si están todas bien. |
 
 ## Por qué `horas_max` cambia según el dataset
 
@@ -93,6 +93,7 @@ Cada ETL corre en la ventana del mes en que su fuente publica, no todos los día
 | `reservas_pasivos` | lunes a viernes | 80 h (cubre el fin de semana) |
 | `compras_granos` | lunes a viernes | 80 h (cubre el fin de semana) |
 | `fob_granos` | lunes a viernes | 80 h (cubre el fin de semana) |
+| `embi` | lunes a viernes | 80 h (cubre el fin de semana) |
 | `estimaciones_agricolas` | lunes | 200 h (una semana + margen) |
 | `estimaciones_semanal`, `estimaciones_mensual` | viernes | 200 h (una semana + margen) |
 | `bcba_pas` | viernes | 200 h (una semana + margen) |
@@ -161,6 +162,7 @@ daría falsa alarma **todos los meses**.
 | Dataset | Edad del label al publicarse | Período | `dias_max_dato` |
 |---|---|---|---|
 | `fob_granos` | 1 día (3 si el último hábil fue viernes) **(estimado, no medido)** | 1 día hábil | 6 |
+| `embi` | por serie: 1-2 días (hasta 5 un lunes antes de la corrida) **(estimado, no medido)** | 1 día hábil | por serie, 8 |
 | `cot` | 3-5 días (corte martes, publica viernes) **(estimado, no medido)** | 1 semana | 14 |
 | `reservas_pasivos` | 2-6 días, +3 desde el cambio de horario del cron (ver nota) | 1 día hábil | 11 |
 | `compras_granos` | 7-11 días | 7 días | 25 |
@@ -200,7 +202,15 @@ daría falsa alarma **todos los meses**.
 > con lo que NO detecta: `ultimo_dato` es el máximo sobre los cuatro granos, así que un grano
 > individual congelado no dispara nada — sólo el corte total.
 
-> En `reservas_pasivos`, `compras_granos` y `fob_granos` las dos lecturas coinciden, porque su
+> **Nota sobre `embi`.** Se controla **por serie** (`etl_embi_salud`), como `datos_gob`: las 19 series
+> salen en la misma planilla, pero el `max(date)` del dataset no vería un país congelado porque
+> `global` sigue avanzando. El 2026-11-04 la planilla del BCRD se actualizó a las 11:04 ART con el
+> dato del día anterior, así que la corrida de las 11:00 puede leer todavía el archivo de la
+> víspera (último dato D-2), y un lunes antes de la corrida el último dato es de hasta 5 días
+> (miércoles). 8 suma un feriado de EEUU (J.P. Morgan sigue el calendario de bonos de EEUU) y un
+> día sin publicación del BCRD. **Estimado, no medido**: mirar en particular Navidad-Año Nuevo.
+
+> En `reservas_pasivos`, `compras_granos`, `fob_granos` y `embi` las dos lecturas coinciden, porque su
 > `date` **no** es el primer día de un período: es el día hábil y la fecha de corte
 > respectivamente. La distinción sólo muerde en las series mensuales.
 
