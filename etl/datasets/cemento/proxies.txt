@@ -1,15 +1,15 @@
-# Proxies de salida para cemento (afcp.info bloquea la IP del server GCP).
+# Prefijos de host permitidos para los proxies de salida de cemento (afcp.info bloquea la IP
+# del server GCP).
 #
-# Uno por línea, `host:puerto`. Las líneas vacías y lo que sigue a `#` se ignoran.
-# El orden es el orden en que se prueban, DESPUÉS del host de CEMENTO_PROXY.
+# La lista de proxies se descarga en cada corrida desde la URL de WEBSHARE_AR_LIST_URL (variable
+# de entorno, definida en el crontab). Este archivo FILTRA esa lista: sólo se usan los proxies
+# cuyo host empieza con alguno de estos prefijos, que son los rangos que llegan a afcp.info
+# (el resto da timeout contra el sitio). Los que pasan el filtro se prueban en orden aleatorio.
 #
-# Las credenciales NO van acá: el esquema y el `usuario:pass` salen de la variable de entorno
-# CEMENTO_PROXY (http://usuario:pass@host:puerto), que comparten todos los proxies de la cuenta.
-# Este archivo está versionado: nunca escribir usuario ni contraseña en él.
+# Uno por línea; las líneas vacías y lo que sigue a `#` se ignoran. Sin prefijos no se filtra.
 #
-# Estado probado contra afcp.info el 2026-11-03:
-198.46.161.42:5092
-23.26.71.145:5628
-84.247.60.125:6095    # TLS lento (~6 s)
-38.154.185.97:6370    # timeout el 2026-11-03
-198.23.243.226:6361   # timeout el 2026-11-03
+# Las credenciales NUNCA van acá ni en ningún archivo del repo: vienen en la lista descargada.
+# Este archivo está versionado.
+#
+# Probado contra afcp.info el 2026-11-04:
+104.239.73.

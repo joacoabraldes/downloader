@@ -13,9 +13,12 @@ reciben el HTML como string para poder testearlas con fixtures.
 """
 from __future__ import annotations
 
+import ipaddress
 import os
+import random
 import re
-from urllib.parse import unquote, urlsplit
+import tempfile
+from urllib.parse import quote, unquote, urljoin, urlsplit
 
 import requests
 from bs4 import BeautifulSoup
@@ -24,26 +27,41 @@ from dotenv import load_dotenv
 load_dotenv()
 
 BASE = "https://afcp.info/ESTADISTICAS"
-HEADERS = {"User-Agent": "Mozilla/5.0 (cemento_downloader ETL)"}
+# User-Agent propio y honesto. Con el UA por defecto de python-requests afcp.info responde
+# `302 Location: http://0.0.0.0` (rechazo del cliente); con este responde 200. No usar un UA
+# que se haga pasar por navegador.
+HEADERS = {"User-Agent": "downloader-etl/1.0"}
 TIMEOUT = 30  # timeout de lectura (y total en conexión directa)
-# Timeout de conexión por proxy. Corto para que varios proxies caídos no sumen minutos, pero por
-# encima de los ~6 s de TLS que tarda el más lento de los que andan (84.247.60.125).
+# Timeout de conexión por proxy. Corto para que varios proxies caídos no sumen minutos.
 CONNECT_TIMEOUT = 10
+# Tope de proxies probados por request: con la lista entera caída, no sumar minutos por mes.
+MAX_PROXIES_POR_REQUEST = 5
+# Redirects que se siguen a mano (allow_redirects=False) para poder inspeccionar el destino.
+MAX_REDIRECTS = 5
 
 # Sesión compartida: reutiliza la conexión TCP/TLS (keep-alive) entre meses.
 SESSION = requests.Session()
 SESSION.headers.update(HEADERS)
 
 # afcp.info bloquea la IP de salida del server (datacenter GCP), así que la VM no llega directo
-# y hay que salir por un proxy. Las credenciales salen de UNA variable, CEMENTO_PROXY (en el .env
-# local, o exportada en el server/cron), igual que las vars de Postgres. Formato:
-# http://usuario:pass@host:puerto  (vacía = conexión directa, sin failover).
+# y hay que salir por un proxy (plan pago de Webshare).
 #
-# Failover: se prueba primero el host de CEMENTO_PROXY y después los de `proxies.txt` (mismo
-# esquema y mismas credenciales, sin repetir host). Ante error de conexión, timeout o error del
-# proxy se pasa al siguiente; el primero que responde queda fijo para el resto de la corrida.
-# Una respuesta de AFCP (404 incluido) NO cambia de proxy.
+# La lista de proxies NO está en el repo: la variable de entorno WEBSHARE_AR_LIST_URL (definida
+# en el crontab) es una URL de descarga cuyo path lleva un token secreto. Devuelve texto plano,
+# un proxy por línea: `ip:puerto:usuario:contraseña`. Se baja una vez por corrida, recién cuando
+# hace falta el primer proxy, y se guarda en una caché local (0600) que se usa si la descarga
+# falla. Sin la variable, conexión directa (uso local, fuera del server).
+#
+# `proxies.txt` (versionado) sólo lista PREFIJOS de host permitidos: de la lista bajada se
+# quedan los proxies cuyos rangos llegan a afcp.info, en orden aleatorio por corrida.
+#
+# Failover: ante error de conexión, timeout o error del proxy se pasa al siguiente (hasta
+# MAX_PROXIES_POR_REQUEST por request); el primero que responde queda fijo para la corrida.
+# Una respuesta de AFCP (404, 5xx) NO cambia de proxy.
+LIST_URL_ENV = "WEBSHARE_AR_LIST_URL"
+LIST_TIMEOUT = 20
 PROXIES_FILE = os.path.join(os.path.dirname(__file__), "proxies.txt")
+CACHE_FILE = os.path.join(os.path.expanduser("~"), ".cache", "downloader", "webshare_ar.txt")
 
 # Fallas atribuibles al camino (proxy o red), no a AFCP. ProxyError y SSLError heredan de
 # ConnectionError; ConnectTimeout y ReadTimeout, de Timeout.
@@ -51,50 +69,71 @@ ERRORES_DE_PROXY = (requests.exceptions.ConnectionError, requests.exceptions.Tim
 # Por HTTPS el proxy rechaza el CONNECT (407, 5xx) con ProxyError, sin Response. El 407 como
 # Response sólo llega por HTTP plano; se trata igual por las dudas.
 STATUS_DE_PROXY = frozenset({407})
+# afcp.info rechaza al cliente (filtro por User-Agent) redirigiendo a http://0.0.0.0. Cualquier
+# redirect a un host no ruteable (0.0.0.0, localhost, 127.0.0.0/8, ::) se trata igual.
+HOST_RECHAZO = "0.0.0.0"
+# El proxy contesta 403 con este código cuando no puede conectar al destino: falla del camino,
+# se pasa al siguiente proxy.
+MARCA_RECHAZO = "client_connect_invalid_ip"
 
 _USERINFO_RE = re.compile(r"(?<=://)[^/\s@]+@")
+_MIN_SECRETO = 4          # no destrozar el mensaje con un secreto trivial
+_MIN_SEGMENTO_TOKEN = 16  # segmentos del path de la URL de la lista que se tratan como token
 
 
 class ProxiesAgotados(requests.exceptions.ConnectionError):
-    """Ningún proxy respondió. El mensaje ya viene sin credenciales."""
+    """Ningún proxy respondió (o no hay lista de proxies). El mensaje viene sin credenciales."""
 
 
-def parse_proxy_hosts(text: str) -> list[str]:
-    """`host:puerto` por línea; ignora líneas vacías y comentarios `#` (enteros o al final)."""
-    hosts = []
+class ClienteRechazado(requests.exceptions.RequestException):
+    """afcp.info rechazó al cliente (redirect a 0.0.0.0 / 403 client_connect_invalid_ip).
+
+    No es falla del proxy: cambiar de proxy no lo arregla. El mensaje viene sin credenciales."""
+
+
+def parse_proxy_prefixes(text: str) -> list[str]:
+    """Un prefijo de host por línea; ignora líneas vacías y comentarios `#` (enteros o al final)."""
+    prefijos = []
     for ln in text.splitlines():
         ln = ln.split("#", 1)[0].strip()
         if ln:
-            hosts.append(ln)
-    return hosts
+            prefijos.append(ln)
+    return prefijos
 
 
-def load_proxy_hosts(path: str = PROXIES_FILE) -> list[str]:
-    """Hosts de `proxies.txt`; lista vacía si el archivo no está."""
+def load_proxy_prefixes(path: str = PROXIES_FILE) -> list[str]:
+    """Prefijos de `proxies.txt`; lista vacía si el archivo no está."""
     try:
         with open(path, encoding="utf-8") as f:
-            return parse_proxy_hosts(f.read())
+            return parse_proxy_prefixes(f.read())
     except FileNotFoundError:
         return []
 
 
-def build_proxy_urls(env_url: str | None, hosts: list[str]) -> list[str]:
-    """URLs de proxy a probar, en orden: la de CEMENTO_PROXY y luego cada host de la lista con
-    el esquema y las credenciales de CEMENTO_PROXY. Sin repetir host:puerto. Sin env -> []."""
-    if not env_url:
-        return []
-    parts = urlsplit(env_url)
-    scheme = parts.scheme or "http"
-    # userinfo tal cual viene (con su percent-encoding), para no re-codificar la contraseña.
-    userinfo = parts.netloc.rpartition("@")[0]
-    prefix = f"{scheme}://{userinfo}@" if userinfo else f"{scheme}://"
-    urls, vistos = [env_url], {proxy_label(env_url).lower()}
-    for host in hosts:
-        if host.lower() in vistos:
+def parse_proxy_list(text: str) -> list[str]:
+    """Lista de Webshare (`ip:puerto:usuario:contraseña` por línea) -> URLs
+    `http://usuario:contraseña@ip:puerto`, con usuario y contraseña percent-encoded.
+    Ignora líneas vacías, comentarios y líneas mal formadas. La contraseña puede traer `:`."""
+    urls = []
+    for ln in text.splitlines():
+        ln = ln.strip()
+        if not ln or ln.startswith("#"):
             continue
-        vistos.add(host.lower())
-        urls.append(prefix + host)
+        partes = ln.split(":", 3)
+        if len(partes) != 4:
+            continue
+        host, port, user, password = partes
+        if not host or not port.isdigit() or not user or not password:
+            continue
+        urls.append(f"http://{quote(user, safe='')}:{quote(password, safe='')}@{host}:{port}")
     return urls
+
+
+def filter_by_prefix(urls: list[str], prefixes: list[str]) -> list[str]:
+    """Proxies cuyo host empieza con alguno de los prefijos. Sin prefijos no se filtra."""
+    if not prefixes:
+        return list(urls)
+    return [u for u in urls if proxy_label(u).startswith(tuple(prefixes))]
 
 
 def proxy_label(proxy_url: str) -> str:
@@ -102,70 +141,258 @@ def proxy_label(proxy_url: str) -> str:
     return urlsplit(proxy_url).netloc.rpartition("@")[2]
 
 
-def sanitize(text: str, proxy_urls=()) -> str:
+def proxy_secrets(proxy_url: str) -> set[str]:
+    """Usuario, contraseña y userinfo del proxy, codificados y decodificados."""
+    parts = urlsplit(proxy_url)
+    userinfo = parts.netloc.rpartition("@")[0]
+    user, _, password = userinfo.partition(":")
+    return {s for s in (userinfo, unquote(userinfo), user, unquote(user), password,
+                        unquote(password)) if s}
+
+
+def list_url_secrets(list_url: str | None) -> set[str]:
+    """Partes secretas de la URL de la lista: la URL entera, su path, su query y cada segmento
+    del path con pinta de token (largo). Los segmentos cortos (`api`, `proxy`, ...) no se tapan
+    para no destrozar los mensajes; el path completo sí."""
+    if not list_url:
+        return set()
+    parts = urlsplit(list_url)
+    secretos = {list_url, unquote(list_url), parts.path, unquote(parts.path), parts.query}
+    secretos |= {seg for seg in parts.path.split("/") if len(seg) >= _MIN_SEGMENTO_TOKEN}
+    return {s for s in secretos if s and s != "/"}
+
+
+def sanitize(text: str, proxy_urls=(), secrets=()) -> str:
     """Saca credenciales de un texto (mensajes de excepción de requests incluyen la URL del
-    proxy con `usuario:pass`). Tapa todo userinfo de URL y, además, los secretos conocidos de
-    los proxies configurados por si aparecen sueltos o decodificados.
+    proxy con `usuario:pass`, o la URL de la lista con su token). Tapa los secretos conocidos
+    (de los proxies y los extra de `secrets`) y, después, todo userinfo de URL.
 
     Los secretos conocidos van ANTES que la regex: con una clave que trae `@` sin codificar,
     la regex corta en la primera `@` y dejaría a la vista el resto de la clave."""
     text = str(text)
+    conocidos = set(secrets)
     for url in proxy_urls:
-        parts = urlsplit(url)
-        userinfo = parts.netloc.rpartition("@")[0]
-        secretos = {userinfo, unquote(userinfo), unquote(parts.password or "")}
-        for secreto in sorted(secretos, key=len, reverse=True):
-            if len(secreto) >= 4:  # no destrozar el mensaje con un secreto trivial
-                text = text.replace(secreto, "***")
+        conocidos |= proxy_secrets(url)
+    for secreto in sorted(conocidos, key=len, reverse=True):
+        if len(secreto) >= _MIN_SECRETO:
+            text = text.replace(secreto, "***")
     return _USERINFO_RE.sub("***@", text)
 
 
-class ProxyPool:
-    """Lista de proxies con failover y proxy fijo una vez que uno responde."""
+def write_cache(text: str, path: str = CACHE_FILE) -> None:
+    """Escribe la lista en la caché de forma atómica (temp + rename), archivo 0600, dir 0700."""
+    d = os.path.dirname(path)
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    os.chmod(d, 0o700)
+    fd, tmp = tempfile.mkstemp(dir=d, prefix=".webshare_", suffix=".tmp")  # nace 0600
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except FileNotFoundError:
+            pass
+        raise
 
-    def __init__(self, urls: list[str], session=None, log=print):
-        self.urls = list(urls)
+
+def read_cache(path: str = CACHE_FILE) -> str | None:
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+class ProxyList:
+    """Resultado de cargar la lista: URLs a probar y todos los secretos que hay que tapar."""
+
+    def __init__(self, urls: list[str], secrets: set[str]):
+        self.urls = urls
+        self.secrets = secrets
+
+
+def load_webshare_proxies(list_url: str | None, *, prefixes: list[str] | None = None,
+                          cache_path: str = CACHE_FILE, http_get=None, rng=None,
+                          log=print) -> ProxyList:
+    """Baja la lista de Webshare (o usa la caché si la descarga falla), la filtra por prefijo
+    y la mezcla. Sin `list_url` -> lista vacía (conexión directa).
+
+    Si hay `list_url` pero no se pudo obtener la lista, o no queda ningún proxy tras el filtro,
+    levanta ProxiesAgotados: la corrida espera salir por proxy y la conexión directa desde el
+    server no llega (fallaría igual, con un error más confuso)."""
+    if not list_url:
+        return ProxyList([], set())
+    secretos = list_url_secrets(list_url)
+    prefixes = load_proxy_prefixes() if prefixes is None else prefixes
+    http_get = http_get or requests.get
+
+    def filtrar(texto):
+        todas = parse_proxy_list(texto)
+        for u in todas:
+            secretos.update(proxy_secrets(u))
+        return todas, filter_by_prefix(todas, prefixes)
+
+    todas, urls, origen = [], [], "descarga"
+    try:
+        resp = http_get(list_url, timeout=LIST_TIMEOUT, headers=HEADERS)
+        resp.raise_for_status()
+        if not parse_proxy_list(resp.text):
+            raise ValueError("la lista descargada no trae ningún proxy válido")
+        texto = resp.text
+    except Exception as e:  # red, HTTP, contenido inválido: probar la caché
+        log(f"cemento: no se pudo bajar la lista de proxies ({sanitize(e, secrets=secretos)}); "
+            "uso la caché")
+    else:
+        todas, urls = filtrar(texto)
+        if urls:
+            try:
+                write_cache(texto, cache_path)
+            except OSError as e:
+                log(f"cemento: no se pudo escribir la caché de proxies ({type(e).__name__})")
+        else:
+            # Lista válida pero sin proxies de los rangos permitidos: no pisar una caché útil.
+            log(f"cemento: ningún proxy de la descarga ({len(todas)}) coincide con los prefijos; "
+                "uso la caché")
+    if not urls:
+        cache = read_cache(cache_path)
+        if cache is None:
+            raise ProxiesAgotados(
+                f"sin proxies utilizables: la descarga de {LIST_URL_ENV} falló o no trae proxies "
+                "de los prefijos de proxies.txt, y no hay caché")
+        todas, urls = filtrar(cache)
+        origen = "caché"
+    (rng or random).shuffle(urls)
+    log(f"cemento: {len(urls)} proxies de {len(todas)} ({origen}, filtrados por prefijo)")
+    if not urls:
+        raise ProxiesAgotados(
+            f"ningún proxy de la lista ({origen}) coincide con los prefijos de proxies.txt")
+    return ProxyList(urls, secretos)
+
+
+def _host_no_ruteable(host: str | None) -> bool:
+    """0.0.0.0, localhost, loopback (127.0.0.0/8, ::1) o no especificada (::)."""
+    if not host:
+        return False
+    if host.lower() == "localhost":
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return ip.is_unspecified or ip.is_loopback
+
+
+class ProxyPool:
+    """Lista de proxies con failover y proxy fijo una vez que uno responde.
+
+    `urls` puede ser una lista o un callable sin argumentos que devuelve un ProxyList; en ese
+    caso se carga perezosamente en el primer `get` (y una sola vez: si falla, el error se
+    repite sin volver a bajar la lista)."""
+
+    def __init__(self, urls=(), session=None, log=print):
         self.session = session if session is not None else SESSION
         self.log = log
         self.actual = 0  # índice del proxy en uso (el último que respondió)
+        self.secrets: set[str] = set()
+        self._loader = None
+        self._error = None
+        if callable(urls):
+            self._loader, self.urls = urls, None
+        else:
+            self.urls = list(urls)
+
+    def _cargar(self) -> list[str]:
+        if self.urls is None:
+            if self._error is None:
+                try:
+                    lista = self._loader()
+                except ProxiesAgotados as e:
+                    self._error = e
+                else:
+                    self.urls, self.secrets = list(lista.urls), set(lista.secrets)
+            if self._error is not None:
+                raise self._error
+        return self.urls
+
+    def known_urls(self) -> list[str]:
+        """URLs ya cargadas (sin disparar la descarga), para sanitizar."""
+        return self.urls or []
+
+    def _get(self, url: str, **kw):
+        """GET sin seguir redirects a ciegas: un redirect a 0.0.0.0 (o a otro host no ruteable)
+        es el sitio rechazando al cliente -> ClienteRechazado. Otros redirects se siguen a mano,
+        por el mismo camino."""
+        for _ in range(MAX_REDIRECTS + 1):
+            resp = self.session.get(url, headers=HEADERS, allow_redirects=False, **kw)
+            location = resp.headers.get("Location") if 300 <= resp.status_code < 400 else None
+            if not location:
+                return resp
+            destino = urljoin(url, location)
+            host = urlsplit(destino).hostname
+            if _host_no_ruteable(host):
+                raise ClienteRechazado(f"afcp.info rechazó al cliente en {url} (HTTP "
+                                       f"{resp.status_code} a {host}); revisar User-Agent")
+            url = destino
+        raise requests.exceptions.TooManyRedirects(f"más de {MAX_REDIRECTS} redirects: {url}")
 
     def get(self, url: str):
-        """GET de `url`. Sin proxies: directo, como siempre. Con proxies: el actual y, si falla
-        el camino, los siguientes (en orden circular). Devuelve la Response de AFCP, sea cual sea
-        su status; si ninguno responde, levanta ProxiesAgotados con un mensaje sin credenciales."""
-        if not self.urls:
-            return self.session.get(url, timeout=TIMEOUT)
+        """GET de `url`. Sin proxies: directo. Con proxies: el actual y, si falla el camino, los
+        siguientes (en orden circular, hasta MAX_PROXIES_POR_REQUEST). Devuelve la Response de
+        AFCP, sea cual sea su status; si ninguno responde, levanta ProxiesAgotados con un
+        mensaje sin credenciales. Un redirect de rechazo del sitio levanta ClienteRechazado sin
+        cambiar de proxy; un 403 client_connect_invalid_ip del proxy sí cambia."""
+        urls = self._cargar()
+        if not urls:
+            return self._get(url, timeout=TIMEOUT)
         fallas = []
-        n = len(self.urls)
-        for k in range(n):
+        n = len(urls)
+        intentos = min(n, MAX_PROXIES_POR_REQUEST)
+        for k in range(intentos):
             i = (self.actual + k) % n
-            proxy = self.urls[i]
+            proxy = urls[i]
             label = proxy_label(proxy)
             try:
-                resp = self.session.get(url, timeout=(CONNECT_TIMEOUT, TIMEOUT),
-                                        proxies={"http": proxy, "https": proxy})
+                resp = self._get(url, timeout=(CONNECT_TIMEOUT, TIMEOUT),
+                                 proxies={"http": proxy, "https": proxy})
+            except ClienteRechazado as e:
+                raise ClienteRechazado(self.sanitize(f"{e} vía proxy {label}")) from None
             except ERRORES_DE_PROXY as e:
                 motivo = type(e).__name__
             else:
-                if resp.status_code not in STATUS_DE_PROXY:
+                rechazo_proxy = (resp.status_code == 403
+                                 and MARCA_RECHAZO in (resp.text or ""))
+                if resp.status_code not in STATUS_DE_PROXY and not rechazo_proxy:
                     if i != self.actual:
                         self.log(f"cemento: proxy {label} responde; queda fijo para la corrida")
                         self.actual = i
                     return resp
-                motivo = f"HTTP {resp.status_code}"
+                motivo = f"HTTP {resp.status_code}" + (f" {MARCA_RECHAZO}" if rechazo_proxy else "")
             fallas.append(f"{label} ({motivo})")
-            if k < n - 1:
+            if k < intentos - 1:
                 self.log(f"cemento: proxy {label} falló ({motivo}); pruebo el siguiente")
-        msg = f"ningún proxy respondió para {url}: " + ", ".join(fallas)
-        raise ProxiesAgotados(sanitize(msg, self.urls))
+        # La próxima request arranca por los que no se probaron, no por los mismos caídos.
+        self.actual = (self.actual + intentos) % n
+        msg = (f"ningún proxy respondió para {url} ({intentos} de {n} probados): "
+               + ", ".join(fallas))
+        raise ProxiesAgotados(self.sanitize(msg))
+
+    def sanitize(self, text) -> str:
+        return sanitize(text, self.known_urls(), self.secrets)
 
 
-_POOL = ProxyPool(build_proxy_urls(os.environ.get("CEMENTO_PROXY"), load_proxy_hosts()))
+_POOL = ProxyPool(lambda: load_webshare_proxies(os.environ.get(LIST_URL_ENV)))
 
 
 def sanitize_error(e) -> str:
-    """Texto de una excepción apto para logs/reporte: sin credenciales de los proxies."""
-    return sanitize(str(e), _POOL.urls)
+    """Texto de una excepción apto para logs/reporte: sin credenciales de los proxies ni el
+    token de la URL de la lista."""
+    return sanitize(str(e), _POOL.known_urls(),
+                    _POOL.secrets | list_url_secrets(os.environ.get(LIST_URL_ENV)))
 
 
 MESES = {

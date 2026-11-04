@@ -392,20 +392,36 @@ Variables necesarias (host `10.0.16.3`, db `data`):
 ```
 POSTGRES_HOST  POSTGRES_PORT  POSTGRES_DB  POSTGRES_USER  POSTGRES_PASSWORD   # conexión
 X13PATH=/ruta/carpeta/del/binario/x13as    # OBLIGATORIO para la desest (X-13); si falta, se saltea con aviso
-CEMENTO_PROXY=http://usuario:pass@host:puerto   # cemento sale por proxy (afcp.info bloquea IPs de datacenter)
+WEBSHARE_AR_LIST_URL=https://...   # URL (con token secreto) de la lista de proxies de cemento (afcp.info bloquea IPs de datacenter)
 ```
 
 **Proxy de cemento.** afcp.info bloquea la IP del server (GCP), así que `cemento` sale por un
-proxy. `CEMENTO_PROXY` aporta el esquema y las **credenciales** (y su host se prueba primero); los
-demás hosts de la cuenta están versionados en `etl/datasets/cemento/proxies.txt`, uno
-`host:puerto` por línea. **Las credenciales nunca van en ese archivo.** Ante error de conexión,
-timeout o error del proxy (407, CONNECT rechazado) se pasa al siguiente, con timeout de conexión
-de 10 s por intento; el primero que responde queda fijo para el resto de la corrida. Una
-respuesta de AFCP (404 = mes no publicado, 5xx del sitio) no cambia de proxy. Si no responde
-ninguno, el mes se saltea con **una** falla que nombra cada proxy por `host:puerto` (los
-mensajes de error se sanitizan: nunca muestran `usuario:pass`). Sin `CEMENTO_PROXY` la conexión
-es directa, sin failover. Para sumar o sacar un proxy basta editar `proxies.txt`; el crontab no
-cambia.
+proxy pago (Webshare). La lista **no** está en el repo: `WEBSHARE_AR_LIST_URL` es una URL de
+descarga cuyo path lleva un **token secreto**; devuelve un proxy por línea,
+`ip:puerto:usuario:contraseña`. Se baja una vez por corrida, recién al primer request (timeout
+20 s), y se guarda de forma atómica en `~/.cache/downloader/webshare_ar.txt` (archivo 0600,
+carpeta 0700); si la descarga falla se usa esa caché. Con la variable definida pero sin lista ni
+caché, cada mes se saltea con una falla clara (no se intenta la conexión directa, que desde el
+server no llega). Sin `WEBSHARE_AR_LIST_URL` la conexión es directa, sin failover (uso local).
+
+`etl/datasets/cemento/proxies.txt` (versionado) sólo trae **prefijos de host** permitidos (hoy
+`104.239.73.`): de la lista bajada se usan los proxies de esos rangos, que son los que llegan a
+afcp.info, en orden aleatorio por corrida. **Las credenciales nunca van en el repo.** Ante error
+de conexión, timeout o error del proxy (407, CONNECT rechazado) se pasa al siguiente, con
+timeout de conexión de 10 s y de lectura de 30 s, y un tope de **5 proxies por request**; el
+primero que responde queda fijo para el resto de la corrida. Una respuesta de AFCP (404 = mes no
+publicado, 5xx del sitio) no cambia de proxy. Si no responde ninguno, el mes se saltea con
+**una** falla que nombra cada proxy por `host:puerto` (los mensajes de error se sanitizan: nunca
+muestran usuario, contraseña ni el token de la lista).
+
+Todas las requests de cemento mandan `User-Agent: downloader-etl/1.0`: con el UA por defecto de
+python-requests afcp.info responde `302 Location: http://0.0.0.0` (rechazo del cliente). Ese
+redirect (o uno a `localhost`/`127.x`/`::`) no se sigue: se reporta como error del mes, sin
+cambiar de proxy, porque el problema es el cliente y no el camino. En cambio, un 403
+`client_connect_invalid_ip` del proxy sí cuenta como falla del proxy y se pasa al siguiente. Si
+los 5 probados fallan, la request siguiente arranca por los que no se probaron. Una descarga sin
+proxies de los prefijos permitidos no pisa la caché (se usa la caché).
+
 Dónde se definen:
 - **Interactivo** (tu shell): exportadas en `~/.bashrc`.
 - **Cron**: cron NO sourcea `~/.bashrc`, así que las mismas variables están declaradas en el
@@ -615,7 +631,7 @@ jueves (día 17 al 24) y el ICG un lunes (día 22 al 28).
 > `/home/jmt/data/etls/<dataset>.log` y —sólo si la corrida falla— repite el final por stderr
 > para que dispare el mail del `MAILTO`. **No agregarles `>> log 2>&1`**: eso se traga el aviso
 > y es exactamente el bug que el wrapper viene a resolver (ver *Fallas y código de salida*).
-> Conexión, `X13PATH` y `CEMENTO_PROXY` salen del bloque de env del **crontab** (cron no
+> Conexión, `X13PATH` y `WEBSHARE_AR_LIST_URL` salen del bloque de env del **crontab** (cron no
 > sourcea `.bashrc`; ver *Requisitos*).
 >
 > **Lock del host MAGyP.** Los ETLs que le pegan a `www.magyp.gob.ar` (granos, aves, bovinos,

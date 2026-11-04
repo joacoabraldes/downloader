@@ -39,7 +39,7 @@ def get_conn():
             "mano fuera del cron, exportalas en tu shell, p.ej.:\n"
             "  export POSTGRES_HOST=10.0.16.3 POSTGRES_DB=data POSTGRES_USER=postgres "
             "POSTGRES_PASSWORD=... POSTGRES_PORT=5432\n"
-            "El .env (no versionado) lleva solo lo que NO es conexión (X13PATH, CEMENTO_PROXY)."
+            "El .env (no versionado) lleva solo lo que NO es conexión (X13PATH, WEBSHARE_AR_LIST_URL)."
         )
     return psycopg2.connect(
         host=host,

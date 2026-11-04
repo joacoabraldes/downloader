@@ -39,9 +39,9 @@ def process_month(conn, rep, fecha, *, force: bool) -> None:
                            ("definitivo", source.get_definitivo)):
         try:
             fields, url = getter(fecha.year, fecha.month)
-        except source.ProxiesAgotados as e:
-            # Sin salida a AFCP: el otro estado del mes fallaría igual, tras volver a probar
-            # todos los proxies. Una sola falla por mes.
+        except (source.ProxiesAgotados, source.ClienteRechazado) as e:
+            # Sin salida a AFCP (ningún proxy anda, o el sitio rechaza al cliente): el otro
+            # estado del mes fallaría igual. Una sola falla por mes.
             rep.note(f"{fecha:%Y-%m}", f"ERROR {source.sanitize_error(e)}", status="saltado",
                      failure=True)
             return
