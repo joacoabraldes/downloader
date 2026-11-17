@@ -11,6 +11,9 @@
 -- falta una sola serie por día. La vista ya resuelve cuál es el precio spot de cada día.
 --
 -- embi: spreads en PUNTOS BÁSICOS (la planilla del BCRD los trae en puntos porcentuales).
+--
+-- ust: curva del Tesoro de EEUU en PORCENTAJE anual; `serie` = plazo en años + 'y' ('2y', '5y',
+-- '10y', '30y') y `date` = la columna `fecha` de etl_ust_actual.
 
 create or replace view series_diarias_actual as
   select 'reservas_pasivos'::text as dataset, cd_serie as serie, date, valor, estado, fuente, ingested_at
@@ -20,4 +23,8 @@ create or replace view series_diarias_actual as
     from etl_fob_granos_diario
   union all
   select 'embi'::text as dataset, serie, date, valor, estado, fuente, ingested_at
-    from etl_embi_actual;
+    from etl_embi_actual
+  union all
+  select 'ust'::text as dataset, tenor::text || 'y' as serie, fecha as date, tasa::double precision as valor,
+         estado, fuente, ingested_at
+    from etl_ust_actual;

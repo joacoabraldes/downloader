@@ -48,9 +48,10 @@ create unique index if not exists etl_embi_desest_uq
 -- umbral; va por serie porque el max(date) del dataset es ciego a un pais congelado (`global`
 -- sigue avanzando aunque un pais salga del indice o la planilla deje de cargarlo).
 --
---   8 = ultimo dato al correr el lunes 11:00 = jueves o viernes (la planilla se actualizo a las
---       11:04 el 2026-11-04 con el dato del dia anterior: la corrida de las 11:00 puede ver el
---       archivo de la vispera -> hasta D-2, y un lunes antes de la corrida hasta D-5), + un
+--   8 = el BCRD publica con atraso VARIABLE, 1 a 4 dias habiles, y a hora variable (11:02 el
+--       2026-11-04, 11:54 el 2026-11-16); medido en nov-2026: el 06-nov aparecio el 11-nov y el
+--       10-nov el 16-nov. El cron corre L-V 11:30/13:30/15:30/17:30. Peor caso normal: un lunes
+--       con 4 dias habiles de atraso ve el martes anterior (D-6), + un
 --       feriado de EEUU (J.P. Morgan sigue el calendario del mercado de bonos de EEUU) + margen
 --       por un dia sin publicacion del BCRD. ESTIMADO, no medido: reajustar con incremental real
 --       (en particular, ver que pasa entre Navidad y Año Nuevo).

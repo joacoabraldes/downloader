@@ -38,6 +38,8 @@ filas por `(serie, mes)`. Para consumir hay **dos vistas por dataset** que ya re
 | `compras_granos` | `etl_compras_granos` | `etl_compras_granos_actual` | — (semanal, no se desestacionaliza) |
 | `fob_granos` | `etl_fob_granos` | `etl_fob_granos_diario` / `etl_fob_granos_mensual` | — (diario, no se desestacionaliza) |
 | `embi` | `etl_embi` + dimensión `etl_embi_series` | `etl_embi_actual` | — (diario, no se desestacionaliza) |
+| `ust` | `etl_ust` | `etl_ust_actual` | — (diario, no se desestacionaliza) |
+| `embi_modelo` | `terminal_embi_canasta` + `terminal_embi_modelo` + pesos `terminal_embi_bonos` (derivado, UPSERT) | `terminal_embi_canasta`, `terminal_embi_modelo` | — (canasta por rueda + calibración diaria) |
 | `cot` | `etl_cot` | `etl_cot_actual` / `etl_cot_neto` | — (semanal, no se desestacionaliza) |
 | `estimaciones_agricolas` | `etl_estimaciones_agricolas` + `etl_estimaciones_agricolas_releases` | `etl_estimaciones_agricolas_actual` | — (anual por campaña, no se desestacionaliza) |
 | `estimaciones_semanal` | `etl_estimaciones_semanal` + `etl_estimaciones_semanal_informes` | `etl_estimaciones_semanal_actual` | — (avance semanal de labores, no se desestacionaliza) |
@@ -69,7 +71,7 @@ order by date;
 
 ## Series diarias — carril separado
 
-Todo lo de arriba es **mensual**. Tres datasets son **diarios** y viven en un carril aparte para NO
+Todo lo de arriba es **mensual**. Cuatro datasets son **diarios** y viven en un carril aparte para NO
 mezclar frecuencias: `date` es la **fecha diaria real** (no el primer día del mes) y **no** aparecen
 en `series_actual` / `series_desest`.
 
@@ -78,6 +80,7 @@ en `series_actual` / `series_desest`.
 | `reservas_pasivos` | `etl_reservas_pasivos` | `etl_reservas_pasivos_series` | `etl_reservas_pasivos_actual` | `series_diarias_actual` |
 | `fob_granos` | `etl_fob_granos` | `etl_fob_granos_diario` | `etl_fob_granos_actual` | `series_diarias_actual` |
 | `embi` | `etl_embi` | `etl_embi_series` | `etl_embi_actual` | `series_diarias_actual` |
+| `ust` | `etl_ust` | — | `etl_ust_actual` | `series_diarias_actual` (`serie` = `'2y'`, `'5y'`, `'10y'`, `'30y'`) |
 
 `fob_granos` tiene su propia sección más abajo (**`fob_granos` y el PRP de granos**): entra al
 carril diario por `etl_fob_granos_diario`, no por su `*_actual`, porque la tabla de hechos guarda
@@ -93,7 +96,7 @@ unificada necesita una sola serie por día.
   `tipo de cambio`), `grupo` (`reservas` / `pasivos` / `tipo_cambio`), `orden`.
 - **`etl_reservas_pasivos_actual`** = último snapshot por `(serie, date)` **con JOIN al catálogo**, así ya
   trae `cd_serie, codigo, nombre, unidad, grupo, date, valor, estado, fuente, ingested_at`.
-- **`series_diarias_actual`** une los datasets diarios (`reservas_pasivos`, `fob_granos`, `embi`) en la forma
+- **`series_diarias_actual`** une los datasets diarios (`reservas_pasivos`, `fob_granos`, `embi`, `ust`) en la forma
   `dataset, serie, date, valor, estado, fuente, ingested_at`.
 
 Son 37 series: reservas internacionales (total + componentes, en USD), principales pasivos (base
@@ -122,7 +125,9 @@ order by orden;
 
 Spreads del **EMBI Global Diversified**, diarios desde 2007-10-29: índice global, subíndice
 latinoamericano y 17 países (19 series). Fuente: planilla histórica del Banco Central de la
-República Dominicana. Se actualiza L-V a las 11:00 con el dato del día hábil anterior.
+República Dominicana. El BCRD publica con atraso variable (1 a 4 días hábiles, medido en nov-2026)
+y a hora variable (p. ej. 11:54 ART); el ETL corre L-V a las 11:30, 13:30, 15:30 y 17:30 y carga lo
+nuevo. Los feriados del mercado de bonos de EEUU no tienen fila.
 
 - **Consumir `etl_embi_actual`** (último snapshot por `serie, date`). `etl_embi` es el histórico
   append-only y `etl_embi_series` la dimensión (`nombre`, `tipo` global/regional/pais, `pais_iso3`).
@@ -145,6 +150,139 @@ order by orden;
 ```
 
 Frescura por serie: `etl_embi_salud` (`estado_dato <> 'ok'` si el último dato tiene más de 8 días).
+
+### `ust` (curva del Tesoro de EEUU)
+
+Tasas a plazo constante de 2, 5, 10 y 30 años (*Daily Treasury Par Yield Curve Rates*), diarias
+desde 2020-01-02. Son las series DGS2/DGS5/DGS10/DGS30 de FRED, bajadas del Tesoro (FRED no es
+accesible desde la VM).
+
+- **Consumir `etl_ust_actual`** (último snapshot por `tenor, fecha`); `etl_ust` es append-only.
+- Columnas: `fecha` (día de mercado de EEUU), `tenor` (años: 2, 5, 10, 30), `tasa`.
+- **Unidad: PORCENTAJE anual, tal como lo publica el Tesoro** (`4.83` = 4,83 %). Para combinarla
+  con un rendimiento en decimal, dividir por 100.
+- Feriado del mercado de bonos de EEUU: no hay fila.
+
+```sql
+-- Curva del último día
+select tenor, tasa from etl_ust_actual
+where fecha = (select max(fecha) from etl_ust_actual) order by tenor;
+```
+
+### `embi_modelo` (EMBI Argentina estimado, derivado)
+
+Calibración nocturna, en la base, de la relación entre una canasta de spreads de los Globales y
+el EMBI Argentina publicado. Dos tablas derivadas (todas las columnas tienen `COMMENT ON`):
+
+| Tabla | Grano | Qué tiene |
+|---|---|---|
+| `terminal_embi_canasta` | `(fecha, serie)` | `canasta_pb` de cada rueda, con precios de cierre. Cada noche se recalcula la serie entera: UPSERT de todas las ruedas y DELETE de las que ya no son calculables |
+| `terminal_embi_modelo` | `(fecha_calculo, serie)` | `factor`, `error_tipico_pb`, `n_obs`, `fecha_ultimo_par` (último día de la ventana). Una fila por día de corrida |
+
+- Canasta(t), en pb: promedio ponderado de `(yield - tsy(mduration)) * 10000` de GD29C/GD30C/GD35C/GD38C/
+  GD41C/GD46C (`bonds_ytm_historico`, `A-24HS`, `CALC`), con `tsy` = curva de `etl_ust_actual`
+  interpolada linealmente entre 2, 5 y 10 años (plana fuera) y pesos = `monto_emitido_usd` de
+  `terminal_embi_bonos` × `residual`/100 × `mduration`. Una rueda sin los seis bonos o sin curva
+  no tiene fila.
+- `error_tipico_pb`: RMSE de la variación diaria estimada en la ventana de calibración (260).
+- El ancla NO está en la calibración: el BCRD publica a horario variable (p. ej. 11:54 ART), así
+  que el consumidor toma siempre el último EMBI publicado.
+
+#### EMBI en vivo: cómo lo calcula la terminal
+
+Este repo no estima en vivo. La terminal (crud_bonds) calcula la canasta con precios en vivo y
+aplica:
+
+    embi_estimado = embi(D) + factor × (canasta_vivo − canasta(D))
+
+D = última fecha con EMBI oficial publicado y con canasta calculada.
+
+**1. Datos de la base** (leer al iniciar y refrescar cada pocos minutos durante la rueda: el BCRD
+publica a hora variable y el ETL lo carga a las 11:30, 13:30, 15:30 o 17:30; cuando entra un dato
+nuevo cambia D):
+
+```sql
+with m as (
+  select factor, fecha_calculo from terminal_embi_modelo
+  where serie = 'argentina' order by fecha_calculo desc limit 1),
+d as (
+  select e.date as fecha_ancla, e.valor as embi_ancla, c.canasta_pb as canasta_ancla
+  from etl_embi_actual e
+  join terminal_embi_canasta c on c.fecha = e.date and c.serie = e.serie
+  where e.serie = 'argentina' and e.valor is not null
+  order by e.date desc limit 1)
+select * from m, d;
+```
+
+- Si el día del último EMBI faltó un bono (sin canasta), D es la última fecha anterior con ambos.
+- Pesos: `select ticker, monto_emitido_usd from terminal_embi_bonos` (seis filas).
+- Curva del Tesoro: `select tenor, tasa from etl_ust_actual where fecha = (select max(fecha) from
+  etl_ust_actual) and tenor in (2, 5, 10)`. `tasa` en PORCENTAJE (4.83 = 4,83 %): dividir por 100.
+  Durante la rueda es la curva del cierre anterior (la del día entra a las 19:00).
+
+**2. Datos en vivo por bono** (servicio CALC, mismos parámetros que `bonds_ytm_historico`):
+
+- Tickers: pata CABLE, literal `GD29C`, `GD30C`, `GD35C`, `GD38C`, `GD41C`, `GD46C`. No la pata
+  MEP (`GD30D`…). No filtrar por `bonds_db.law` (GD46 figura mal como "Argentine Law").
+- Liquidación `A-24HS`, método `CALC`.
+- `yield` en DECIMAL (0.1544 = 15,44 %); `mduration` en AÑOS.
+- `residual`: % del nominal vigente a la fecha de liquidación (100 = sin amortizar), el mismo que
+  usa CALC. En nov-2026: GD29 60, GD30 64, GD46 90,9092, el resto 100.
+
+**3. Cálculo de `canasta_vivo`**
+
+    tsy(d)   = tasa del Tesoro interpolada linealmente en d años entre los nodos 2, 5 y 10;
+               d ≤ 2 → tasa a 2 años; d ≥ 10 → tasa a 10 años
+    spread_b = (yield_b − tsy(mduration_b)) × 10000                     [pb]
+    peso_b   = monto_emitido_usd_b × residual_b / 100 × mduration_b
+    canasta  = Σ(spread_b × peso_b) / Σ(peso_b)
+
+- Hacen falta los SEIS bonos con `yield`, `mduration` y `residual`. Si falta uno, no se estima: se
+  muestra el último oficial sin estimado. Nunca promediar con cinco.
+- El método tiene que ser idéntico al del job nocturno (tickers, pesos, unidades, interpolación).
+  Si difiere, `canasta_vivo − canasta(D)` mezcla dos métodos y el estimado sale corrido.
+
+**4. Resultado y presentación**
+
+- Rotular "estimado" con la fecha del ancla (p. ej. "est. · último oficial 13-nov").
+- Error típico medido (RMSE, 631 ruedas) según la edad del ancla:
+
+  | Ancla de hace | 1 rueda | 2 ruedas | 3 ruedas | 4 ruedas |
+  |---|---|---|---|---|
+  | Error del estimado | 17 pb | 24 pb | 30 pb | 34 pb |
+  | Error de repetir el último oficial | 39 pb | 58 pb | 70 pb | 80 pb |
+
+- No usar `error_tipico_pb` de `terminal_embi_modelo` como error del estimado: es el ajuste dentro
+  de la ventana de calibración (≈8 pb) y subestima el error real a la mitad o menos.
+- La tabla se midió con la curva del Tesoro del mismo día. En vivo se usa la del cierre anterior
+  (punto 6), así que los días en que las tasas de EEUU se mueven el error es algo mayor.
+- Si `fecha_ancla` es hoy, mostrar el oficial y no estimar.
+- Si `fecha_calculo` del modelo tiene más de 5 días, marcar el estimado como desactualizado.
+
+**5. Caso de prueba** (cierre del 2026-11-16, valores de `bonds_ytm_historico`; curva del Tesoro
+del 16-nov: 2 años 4,83 %, 5 años 4,93 %, 10 años 5,12 %)
+
+| Ticker | yield | mduration | residual | monto_emitido_usd | tsy | spread (pb) |
+|---|---|---|---|---|---|---|
+| GD29C | 0.154415 | 1.1910 | 60 | 2635028874 | 0.048300 | 1061.15 |
+| GD30C | 0.169178 | 1.5544 | 64 | 16090612138 | 0.048300 | 1208.78 |
+| GD35C | 0.137792 | 4.7674 | 100 | 20501717804 | 0.049222 | 885.69 |
+| GD38C | 0.141001 | 3.8599 | 100 | 11405065289 | 0.048920 | 920.81 |
+| GD41C | 0.134357 | 4.9799 | 100 | 10482111279 | 0.049293 | 850.64 |
+| GD46C | 0.128409 | 5.2277 | 90.9092 | 2091997126 | 0.049387 | 790.23 |
+
+- Canasta esperada: **904,94** (igual a `terminal_embi_canasta` del 2026-11-16). Con la curva del
+  día anterior (13-nov: 4,88 / 4,98 / 5,15), que es la que ve la terminal durante la rueda:
+  **899,94**.
+- Ancla 13-nov (EMBI 834,26, canasta 885,11), factor 0,8911:
+  834,26 + 0,8911 × (904,94 − 885,11) = **851,94**.
+
+**6. Limitación conocida**
+
+Durante la rueda la curva del Tesoro es la del cierre anterior: si las tasas de EEUU se mueven en
+el día, el estimado incorpora ese movimiento como riesgo argentino. El 16-nov las tasas bajaron
+5 pb: la canasta da 899,94 con la curva vieja y 904,94 con la del día (≈4,5 pb en el estimado).
+Se corrige a las 19:00, cuando entra la curva del día.
 
 ## Series semanales — carril separado
 

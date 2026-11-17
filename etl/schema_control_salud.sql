@@ -6,7 +6,7 @@
 -- `etl/initdb.py` la aplica AL FINAL, después de los schemas de los datasets, y si falta alguna de
 -- esas dos vistas aplica antes el schema de su dataset.
 --
--- LA vista para la app: los 27 datasets SIEMPRE, hayan corrido o no.
+-- LA vista para la app: los 29 datasets SIEMPRE, hayan corrido o no.
 --
 --   select * from etl_control_salud where estado <> 'ok';        -- el PROCESO esta roto
 --   select * from etl_control_salud where estado_dato <> 'ok';   -- la FUENTE dejo de publicar
@@ -192,12 +192,23 @@ with esperado(dataset, horas_max, dias_max_dato) as (values
                                      --   reajustar con corridas incrementales reales. Ojo: `ultimo_dato` es el
                                      --   MAX sobre los cuatro granos, asi que no detecta un grano individual
                                      --   congelado -- solo el corte total.
-    ('embi',             80, null)  -- cron L-V 11:00 -> fin de semana ~72 h, como los otros diarios
+    ('embi',             80, null), -- cron L-V 11:30-17:30 cada 2 h -> fin de semana ~72 h
                                      --   dato: SIN umbral de dataset, igual que datos_gob. Se controla POR
                                      --   SERIE en `etl_embi_salud` (umbral `dias_max_dato` = 8 en el seed de
                                      --   etl_embi_series, la cuenta esta en embi/schema.sql) y entra por el
                                      --   CTE `por_serie`. El max(date) del dataset es ciego a un pais
                                      --   congelado: `global` sigue avanzando. UMBRAL ESTIMADO, no medido.
+    ('ust',              80,   7),   -- cron L-V 19:00 -> fin de semana ~72 h, como los otros diarios
+                                     --   dato: el Tesoro publica la curva del dia ~18:15 ART -> lag
+                                     --   normal 0 dias, 3 un lunes antes de correr, 4 con un feriado
+                                     --   de EEUU pegado al finde. 4 + margen = 7. UMBRAL ESTIMADO.
+    ('embi_modelo',      80,   7)    -- derivado (calibracion nocturna, terminal_embi_canasta y
+                                     --   terminal_embi_modelo), cron L-V -> ~72 h. dato:
+                                     --   `ultimo_dato` = max(fecha) de terminal_embi_canasta
+                                     --   (ultima rueda con los seis Globales y la curva UST), no la
+                                     --   fecha de la corrida: envejece si bonds_ytm_historico o
+                                     --   etl_ust dejan de actualizarse. Feriado argentino + finde +
+                                     --   margen = 7. UMBRAL ESTIMADO, no medido.
 )
 -- Datasets con control de frescura POR SERIE: datos_gob y embi. Para esos, `estado_dato`
 -- NO sale de `ultimo_dato` vs `dias_max_dato` del dataset sino de sus series: DATO_VIEJO si

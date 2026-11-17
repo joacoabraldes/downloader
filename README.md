@@ -225,6 +225,42 @@ la planilla entera (~1 MB) y escribe sólo lo nuevo o revisado; no se desestacio
 > RD-LATINO): las series conocidas se cargan igual y la corrida queda en falla hasta sumarla a
 > `config.SERIES` y al seed de la dimensión. El CDN del BCRD cachea: se pide con `?v=<epoch>`.
 
+| Comando | Tabla | Vista | Fuente |
+|---|---|---|---|
+| `ust` | `etl_ust` | `etl_ust_actual` | **CSV Tesoro de EEUU** *Daily Treasury Par Yield Curve Rates*, un archivo por año |
+
+`ust` trae la **curva del Tesoro de EEUU a plazo constante** (2, 5, 10 y 30 años), **diaria**
+desde 2020-01-02, en **porcentaje anual tal como la publica el Tesoro** (`tasa` 4.83 = 4,83 %).
+Formato long `(fecha, tenor, tasa)`, `tenor` en años; las columnas del CSV se buscan por nombre
+(el juego de plazos cambia según el año). Son las mismas series que DGS2/5/10/30 de FRED (H.15),
+pero FRED corta la conexión desde la IP de la VM: se baja del Tesoro (DGS5 y DGS10 coinciden en
+los 1718 días desde 2020, verificado el 2026-11-16). Backfill: `python -m etl ust --desde 2020`;
+el incremental baja el año corriente (y el anterior hasta el 10 de enero). Celda vacía = sin fila;
+texto desconocido = el año falla sin cargar nada.
+
+### Derivados (calculados en la base)
+
+| Comando | Tabla | Insumos |
+|---|---|---|
+| `embi_modelo` | `terminal_embi_canasta`, `terminal_embi_modelo` (+ pesos en `terminal_embi_bonos`) | `bonds_ytm_historico`, `etl_ust_actual`, `etl_embi_actual` |
+
+`embi_modelo` no baja nada: cada noche calibra un **EMBI Argentina estimado** con datos que ya están
+en la base. Canasta = spreads de los Globales GD29/30/35/38/41/46 (pata cable, `A-24HS`/`CALC`)
+contra la curva del Tesoro interpolada a la duration de cada bono, ponderados por monto emitido ×
+residual × duration. Una rueda entra sólo si están los **seis** bonos y la curva. El factor es la
+pendiente MCO sin constante de las últimas 260 diferencias diarias del EMBI contra las de la
+canasta. Escribe dos tablas derivadas: `terminal_embi_canasta` (la canasta de cada rueda, con
+precios de cierre; cada noche se recalcula la serie entera, UPSERT de todas las ruedas y DELETE
+de las que dejaron de ser calculables) y `terminal_embi_modelo` (una fila por día de corrida con
+`factor`, `error_tipico_pb` y `fecha_ultimo_par`). El ancla NO se guarda: el BCRD publica a
+cualquier hora, así que el consumidor toma el último EMBI publicado D de `etl_embi_actual` y estima
+`embi(D) + factor * (canasta_vivo - canasta(D))` (detalle en INTEGRATION.md). La frescura del
+control es `max(fecha)` de `terminal_embi_canasta`. La matemática está en
+`etl/datasets/embi_modelo/modelo.py`; el backtest fuera de muestra, en
+`scripts/backtest_embi_modelo.py` (2024-03..2026-11, n=631: RMSE 17,4 pb contra 38,5 pb de
+suponer que el EMBI no se movió). Los montos emitidos (SEC, FWP del 2020-08-31) viven en el seed de
+`terminal_embi_bonos`, no en Python.
+
 ### Series semanales (MAGyP)
 
 Tercer carril: **semanal**. Hoy tiene un solo dataset.
@@ -377,7 +413,7 @@ X-13 no puede ajustarlas; quedan solo como serie observada.
 etl/
   series_desest.toml   CUADRO: qué series desestacionaliza cada dataset y con qué parámetros X-13
   schema_unified.sql   vistas series_actual / series_desest (unen los datasets mensuales)
-  schema_daily.sql     vista series_diarias_actual (une los datasets diarios: reservas_pasivos, fob_granos, embi)
+  schema_daily.sql     vista series_diarias_actual (une los datasets diarios: reservas_pasivos, fob_granos, embi, ust)
   schema_estimaciones.sql  vista estimaciones_actual (une las 4 fuentes de estimaciones de cultivos)
   core/        db.py (conexión + insert/dedup genérico)  ·  seasonal.py (X-13)
                desest_params.py (lee el cuadro y arma los jobs de desest)
@@ -758,7 +794,7 @@ una columna `dataset`):
 - `series_desest`: serie desestacionalizada de los nueve.
 
 Y para el **carril diario** (BCRA, MAGyP, BCRD), una vista aparte que NO se mezcla con las mensuales:
-- `series_diarias_actual`: serie observada de los datasets diarios (`reservas_pasivos`, `fob_granos`, `embi`). Misma
+- `series_diarias_actual`: serie observada de los datasets diarios (`reservas_pasivos`, `fob_granos`, `embi`, `ust`). Misma
   forma que `series_actual` (`dataset, serie, date, valor, estado, fuente, ingested_at`) pero
   `date` es fecha diaria real.
 

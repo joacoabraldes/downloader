@@ -22,7 +22,7 @@ MONTHLY = ["granos", "cemento", "automotriz", "patentamientos", "transferencias"
            "ventas_combustibles", "refinacion", "escrituras_caba", "icc", "icg", "datos_gob",
            "comex"]
 # Datasets diarios: gatean la vista unificada series_diarias_actual (carril separado).
-DAILY = ["reservas_pasivos", "fob_granos", "embi"]
+DAILY = ["reservas_pasivos", "fob_granos", "embi", "ust"]
 # Datasets semanales: sin vista unificada de carril (los de estimaciones entran a
 # `estimaciones_actual`, ver apply_estimaciones). Su grano no es comparable con el de las
 # otras series (compras_granos mezcla flujo semanal con acumulados de campaña; cot son posiciones
@@ -35,7 +35,11 @@ WEEKLY = ["compras_granos", "cot", "estimaciones_semanal", "bcba_pas"]
 # estimaciones_agricolas no tiene `date`: su grano es (cultivo, campania, departamento_id).
 # estimaciones_mensual: grano (cultivo, campania, variable), la estimación vigente de la campaña.
 ANUAL = ["estimaciones_agricolas", "estimaciones_mensual"]
-ALL = MONTHLY + DAILY + WEEKLY + ANUAL
+# Datasets derivados: no ingestan nada observado, calculan sobre otras tablas de la base
+# (embi_modelo: calibración del EMBI Argentina estimado, tablas terminal_*). Sin vista de carril.
+# Su schema.sql puede descartar una tabla derivada con forma vieja (ver la migración ahí).
+DERIVADOS = ["embi_modelo"]
+ALL = MONTHLY + DAILY + WEEKLY + ANUAL + DERIVADOS
 
 
 def apply_schema(conn, name: str) -> bool:
