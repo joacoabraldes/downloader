@@ -1,15 +1,25 @@
 """Fuente: curva par diaria del Tesoro de EEUU ("Daily Treasury Par Yield Curve Rates"), CSV por año.
 
     https://home.treasury.gov/resource-center/data-chart-center/interest-rates/
-        daily-treasury-rates.csv/{AÑO}/all?type=daily_treasury_yield_curve
-        &field_tdr_date_value={AÑO}&page&_format=csv
+        daily-treasury-rate-archives/par-yield-curve-rates-{AÑO}.csv
 
 Un archivo por año calendario. Columnas: `Date` (MM/DD/YYYY) y una por plazo ("1 Mo", "2 Mo",
 ..., "2 Yr", "5 Yr", "10 Yr", "20 Yr", "30 Yr"). El juego de plazos varía según el año ("4 Mo"
 desde 2022, "1.5 Month" desde 2025), así que las columnas se buscan por encabezado, nunca por
 posición. Las tasas vienen en PORCENTAJE con dos decimales. Las filas van del día más reciente al
-más viejo. Un año sin datos (p.ej. el año nuevo antes del primer día hábil) responde 200 con el
-cuerpo vacío.
+más viejo. El archivo del año en curso ya trae el último día hábil publicado.
+
+## Cambio de URL (2026-12-01)
+
+Hasta el 2026-11-30 el CSV salía de `daily-treasury-rates.csv/{AÑO}/all?type=...&_format=csv`,
+que respondía 200 con el cuerpo vacío para un año sin datos. El Tesoro rehízo la página
+TextView (ahora la arma `dfu-textview.js` desde `/api/rates/manifest.json`) y esa ruta pasó a
+dar 404 para TODOS los años. La ruta nueva tiene dos diferencias que importan:
+
+  - Sólo hay archivos desde 2024 (el manifest lista `years`). Un `--desde` anterior da 404.
+  - Un año que todavía no se publicó (los primeros días de enero) da 404 en vez de 200 vacío.
+    `download` toma ese 404 como año sin datos, pero sólo para el año en curso o uno futuro:
+    un 404 de un año pasado sigue siendo un error.
 
 ## Por qué no FRED
 
@@ -34,11 +44,13 @@ import datetime as dt
 import decimal
 import io
 
+import requests
+
 from etl.core import http
 from . import config
 
 URL_BASE = ("https://home.treasury.gov/resource-center/data-chart-center/interest-rates/"
-            "daily-treasury-rates.csv")
+            "daily-treasury-rate-archives")
 HEADERS = {"User-Agent": "Mozilla/5.0 (ust ETL)"}
 TIMEOUT = 60
 VACIAS = {"", "n/a"}
@@ -61,8 +73,7 @@ class Datos:
 
 
 def url(anio: int) -> str:
-    return (f"{URL_BASE}/{anio}/all?type=daily_treasury_yield_curve"
-            f"&field_tdr_date_value={anio}&page&_format=csv")
+    return f"{URL_BASE}/par-yield-curve-rates-{anio}.csv"
 
 
 def _tasa(texto: str, fecha: dt.date, encabezado: str) -> decimal.Decimal | None:
@@ -118,8 +129,15 @@ def parse(texto: str, anio: int) -> Datos:
     return Datos(anio=anio, valores=valores, vacias=vacias)
 
 
-def download(anio: int) -> str:
-    r = http.fetch(url(anio), headers=HEADERS, timeout=TIMEOUT)
+def download(anio: int, hoy: dt.date | None = None) -> str:
+    """CSV del año. Un 404 del año en curso (o futuro) es "todavía no publicado": cuerpo vacío."""
+    hoy = hoy or dt.date.today()
+    try:
+        r = http.fetch(url(anio), headers=HEADERS, timeout=TIMEOUT)
+    except requests.HTTPError as e:
+        if e.response is not None and e.response.status_code == 404 and anio >= hoy.year:
+            return ""
+        raise
     r.encoding = "utf-8"
     return r.text
 

@@ -8,6 +8,9 @@ from __future__ import annotations
 import datetime as dt
 import decimal
 import unittest
+import unittest.mock
+
+import requests
 
 from etl.datasets.ust import run, source
 
@@ -83,6 +86,29 @@ class AniosTest(unittest.TestCase):
         self.assertEqual(run.anios_a_bajar(D(2026, 11, 16), desde=2020),
                          [2020, 2021, 2022, 2023, 2024, 2025, 2026])
         self.assertEqual(run.anios_a_bajar(D(2026, 11, 16), anio=2023), [2023])
+
+
+class DownloadTest(unittest.TestCase):
+    """URL de archivo anual (desde 2026-12-01) y 404 = año todavía no publicado."""
+
+    @staticmethod
+    def _404():
+        resp = requests.Response()
+        resp.status_code = 404
+        return requests.HTTPError("404 Client Error", response=resp)
+
+    def test_url_archivo_anual(self):
+        self.assertTrue(source.url(2026).endswith(
+            "/daily-treasury-rate-archives/par-yield-curve-rates-2026.csv"))
+
+    def test_404_del_anio_en_curso_es_vacio(self):
+        with unittest.mock.patch.object(source.http, "fetch", side_effect=self._404()):
+            self.assertEqual(source.download(2027, hoy=D(2027, 1, 1)), "")
+
+    def test_404_de_anio_pasado_corta(self):
+        with unittest.mock.patch.object(source.http, "fetch", side_effect=self._404()):
+            with self.assertRaises(requests.HTTPError):
+                source.download(2023, hoy=D(2026, 12, 2))
 
 
 if __name__ == "__main__":
