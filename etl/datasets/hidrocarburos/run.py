@@ -67,10 +67,10 @@ def process_serie(conn, rep, serie, months, *, force: bool) -> None:
     try:
         data = source.get_serie(serie)
     except Exception as e:  # red caída, CSV con un concepto nuevo, etc.
-        rep.error(f"{serie}: {e}")
+        rep.error(f"{serie}: {source.RUTAS.sanitize(e)}")
         return
     rep.info(f"{serie}: la fuente trae {len(data)} meses "
-             f"({min(data):%Y-%m}..{max(data):%Y-%m})")
+             f"({min(data):%Y-%m}..{max(data):%Y-%m}) | ruta: {source.RUTAS.ultima}")
     for fecha in months:
         datos = data.get(fecha)
         if not datos:

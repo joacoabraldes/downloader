@@ -76,9 +76,10 @@ def main(argv=None) -> None:
         try:
             datos, desconocidos = source.get_ventas()
         except Exception as e:
-            rep.error(f"no se pudo leer la fuente: {e}")
+            rep.error(f"no se pudo leer la fuente: {source.RUTAS.sanitize(e)}")
             rep.summary()
             return
+        rep.info(f"ruta: {source.RUTAS.ultima}")
 
         # Un producto que no está en el catálogo SE GUARDA igual (perder el dato es peor) pero
         # se reporta como falla: si es un refinado nuevo, hasta que se lo clasifique queda fuera

@@ -15,14 +15,22 @@ from __future__ import annotations
 
 import ipaddress
 import os
-import random
 import re
-import tempfile
-from urllib.parse import quote, unquote, urljoin, urlsplit
+from urllib.parse import urljoin, urlsplit
 
 import requests
 from bs4 import BeautifulSoup
 from dotenv import load_dotenv
+
+from etl.core import proxies
+# La carga de la lista, el filtro por prefijo y la redacción de credenciales viven en
+# `etl.core.proxies` (los comparten los ETLs de estadisticas.energia.gob.ar). Se reexportan
+# para no cambiar la interfaz de este módulo.
+from etl.core.proxies import (  # noqa: F401
+    CACHE_FILE, ERRORES_DE_PROXY, LIST_TIMEOUT, LIST_URL_ENV, MARCA_RECHAZO, STATUS_DE_PROXY,
+    ProxiesAgotados, ProxyList, filter_by_prefix, list_url_secrets, parse_proxy_list,
+    parse_proxy_prefixes, proxy_label, proxy_secrets, read_cache, sanitize, write_cache,
+)
 
 load_dotenv()
 
@@ -46,11 +54,9 @@ SESSION.headers.update(HEADERS)
 # afcp.info bloquea la IP de salida del server (datacenter GCP), así que la VM no llega directo
 # y hay que salir por un proxy (plan pago de Webshare).
 #
-# La lista de proxies NO está en el repo: la variable de entorno WEBSHARE_AR_LIST_URL (definida
-# en el crontab) es una URL de descarga cuyo path lleva un token secreto. Devuelve texto plano,
-# un proxy por línea: `ip:puerto:usuario:contraseña`. Se baja una vez por corrida, recién cuando
-# hace falta el primer proxy, y se guarda en una caché local (0600) que se usa si la descarga
-# falla. Sin la variable, conexión directa (uso local, fuera del server).
+# La lista de proxies NO está en el repo: la baja `etl.core.proxies` desde WEBSHARE_AR_LIST_URL
+# (ver ahí el formato, la caché y la redacción de credenciales). Sin la variable, conexión
+# directa (uso local, fuera del server).
 #
 # `proxies.txt` (versionado) sólo lista PREFIJOS de host permitidos: de la lista bajada se
 # quedan los proxies cuyos rangos llegan a afcp.info, en orden aleatorio por corrida.
@@ -58,31 +64,10 @@ SESSION.headers.update(HEADERS)
 # Failover: ante error de conexión, timeout o error del proxy se pasa al siguiente (hasta
 # MAX_PROXIES_POR_REQUEST por request); el primero que responde queda fijo para la corrida.
 # Una respuesta de AFCP (404, 5xx) NO cambia de proxy.
-LIST_URL_ENV = "WEBSHARE_AR_LIST_URL"
-LIST_TIMEOUT = 20
 PROXIES_FILE = os.path.join(os.path.dirname(__file__), "proxies.txt")
-CACHE_FILE = os.path.join(os.path.expanduser("~"), ".cache", "downloader", "webshare_ar.txt")
-
-# Fallas atribuibles al camino (proxy o red), no a AFCP. ProxyError y SSLError heredan de
-# ConnectionError; ConnectTimeout y ReadTimeout, de Timeout.
-ERRORES_DE_PROXY = (requests.exceptions.ConnectionError, requests.exceptions.Timeout)
-# Por HTTPS el proxy rechaza el CONNECT (407, 5xx) con ProxyError, sin Response. El 407 como
-# Response sólo llega por HTTP plano; se trata igual por las dudas.
-STATUS_DE_PROXY = frozenset({407})
 # afcp.info rechaza al cliente (filtro por User-Agent) redirigiendo a http://0.0.0.0. Cualquier
 # redirect a un host no ruteable (0.0.0.0, localhost, 127.0.0.0/8, ::) se trata igual.
 HOST_RECHAZO = "0.0.0.0"
-# El proxy contesta 403 con este código cuando no puede conectar al destino: falla del camino,
-# se pasa al siguiente proxy.
-MARCA_RECHAZO = "client_connect_invalid_ip"
-
-_USERINFO_RE = re.compile(r"(?<=://)[^/\s@]+@")
-_MIN_SECRETO = 4          # no destrozar el mensaje con un secreto trivial
-_MIN_SEGMENTO_TOKEN = 16  # segmentos del path de la URL de la lista que se tratan como token
-
-
-class ProxiesAgotados(requests.exceptions.ConnectionError):
-    """Ningún proxy respondió (o no hay lista de proxies). El mensaje viene sin credenciales."""
 
 
 class ClienteRechazado(requests.exceptions.RequestException):
@@ -91,187 +76,20 @@ class ClienteRechazado(requests.exceptions.RequestException):
     No es falla del proxy: cambiar de proxy no lo arregla. El mensaje viene sin credenciales."""
 
 
-def parse_proxy_prefixes(text: str) -> list[str]:
-    """Un prefijo de host por línea; ignora líneas vacías y comentarios `#` (enteros o al final)."""
-    prefijos = []
-    for ln in text.splitlines():
-        ln = ln.split("#", 1)[0].strip()
-        if ln:
-            prefijos.append(ln)
-    return prefijos
-
-
 def load_proxy_prefixes(path: str = PROXIES_FILE) -> list[str]:
     """Prefijos de `proxies.txt`; lista vacía si el archivo no está."""
-    try:
-        with open(path, encoding="utf-8") as f:
-            return parse_proxy_prefixes(f.read())
-    except FileNotFoundError:
-        return []
-
-
-def parse_proxy_list(text: str) -> list[str]:
-    """Lista de Webshare (`ip:puerto:usuario:contraseña` por línea) -> URLs
-    `http://usuario:contraseña@ip:puerto`, con usuario y contraseña percent-encoded.
-    Ignora líneas vacías, comentarios y líneas mal formadas. La contraseña puede traer `:`."""
-    urls = []
-    for ln in text.splitlines():
-        ln = ln.strip()
-        if not ln or ln.startswith("#"):
-            continue
-        partes = ln.split(":", 3)
-        if len(partes) != 4:
-            continue
-        host, port, user, password = partes
-        if not host or not port.isdigit() or not user or not password:
-            continue
-        urls.append(f"http://{quote(user, safe='')}:{quote(password, safe='')}@{host}:{port}")
-    return urls
-
-
-def filter_by_prefix(urls: list[str], prefixes: list[str]) -> list[str]:
-    """Proxies cuyo host empieza con alguno de los prefijos. Sin prefijos no se filtra."""
-    if not prefixes:
-        return list(urls)
-    return [u for u in urls if proxy_label(u).startswith(tuple(prefixes))]
-
-
-def proxy_label(proxy_url: str) -> str:
-    """host:puerto del proxy, para los logs (nunca la URL: lleva credenciales)."""
-    return urlsplit(proxy_url).netloc.rpartition("@")[2]
-
-
-def proxy_secrets(proxy_url: str) -> set[str]:
-    """Usuario, contraseña y userinfo del proxy, codificados y decodificados."""
-    parts = urlsplit(proxy_url)
-    userinfo = parts.netloc.rpartition("@")[0]
-    user, _, password = userinfo.partition(":")
-    return {s for s in (userinfo, unquote(userinfo), user, unquote(user), password,
-                        unquote(password)) if s}
-
-
-def list_url_secrets(list_url: str | None) -> set[str]:
-    """Partes secretas de la URL de la lista: la URL entera, su path, su query y cada segmento
-    del path con pinta de token (largo). Los segmentos cortos (`api`, `proxy`, ...) no se tapan
-    para no destrozar los mensajes; el path completo sí."""
-    if not list_url:
-        return set()
-    parts = urlsplit(list_url)
-    secretos = {list_url, unquote(list_url), parts.path, unquote(parts.path), parts.query}
-    secretos |= {seg for seg in parts.path.split("/") if len(seg) >= _MIN_SEGMENTO_TOKEN}
-    return {s for s in secretos if s and s != "/"}
-
-
-def sanitize(text: str, proxy_urls=(), secrets=()) -> str:
-    """Saca credenciales de un texto (mensajes de excepción de requests incluyen la URL del
-    proxy con `usuario:pass`, o la URL de la lista con su token). Tapa los secretos conocidos
-    (de los proxies y los extra de `secrets`) y, después, todo userinfo de URL.
-
-    Los secretos conocidos van ANTES que la regex: con una clave que trae `@` sin codificar,
-    la regex corta en la primera `@` y dejaría a la vista el resto de la clave."""
-    text = str(text)
-    conocidos = set(secrets)
-    for url in proxy_urls:
-        conocidos |= proxy_secrets(url)
-    for secreto in sorted(conocidos, key=len, reverse=True):
-        if len(secreto) >= _MIN_SECRETO:
-            text = text.replace(secreto, "***")
-    return _USERINFO_RE.sub("***@", text)
-
-
-def write_cache(text: str, path: str = CACHE_FILE) -> None:
-    """Escribe la lista en la caché de forma atómica (temp + rename), archivo 0600, dir 0700."""
-    d = os.path.dirname(path)
-    os.makedirs(d, mode=0o700, exist_ok=True)
-    os.chmod(d, 0o700)
-    fd, tmp = tempfile.mkstemp(dir=d, prefix=".webshare_", suffix=".tmp")  # nace 0600
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(text)
-            f.flush()
-            os.fsync(f.fileno())
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, path)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except FileNotFoundError:
-            pass
-        raise
-
-
-def read_cache(path: str = CACHE_FILE) -> str | None:
-    try:
-        with open(path, encoding="utf-8") as f:
-            return f.read()
-    except OSError:
-        return None
-
-
-class ProxyList:
-    """Resultado de cargar la lista: URLs a probar y todos los secretos que hay que tapar."""
-
-    def __init__(self, urls: list[str], secrets: set[str]):
-        self.urls = urls
-        self.secrets = secrets
+    return proxies.load_proxy_prefixes(path)
 
 
 def load_webshare_proxies(list_url: str | None, *, prefixes: list[str] | None = None,
                           cache_path: str = CACHE_FILE, http_get=None, rng=None,
                           log=print) -> ProxyList:
-    """Baja la lista de Webshare (o usa la caché si la descarga falla), la filtra por prefijo
-    y la mezcla. Sin `list_url` -> lista vacía (conexión directa).
-
-    Si hay `list_url` pero no se pudo obtener la lista, o no queda ningún proxy tras el filtro,
-    levanta ProxiesAgotados: la corrida espera salir por proxy y la conexión directa desde el
-    server no llega (fallaría igual, con un error más confuso)."""
-    if not list_url:
-        return ProxyList([], set())
-    secretos = list_url_secrets(list_url)
-    prefixes = load_proxy_prefixes() if prefixes is None else prefixes
-    http_get = http_get or requests.get
-
-    def filtrar(texto):
-        todas = parse_proxy_list(texto)
-        for u in todas:
-            secretos.update(proxy_secrets(u))
-        return todas, filter_by_prefix(todas, prefixes)
-
-    todas, urls, origen = [], [], "descarga"
-    try:
-        resp = http_get(list_url, timeout=LIST_TIMEOUT, headers=HEADERS)
-        resp.raise_for_status()
-        if not parse_proxy_list(resp.text):
-            raise ValueError("la lista descargada no trae ningún proxy válido")
-        texto = resp.text
-    except Exception as e:  # red, HTTP, contenido inválido: probar la caché
-        log(f"cemento: no se pudo bajar la lista de proxies ({sanitize(e, secrets=secretos)}); "
-            "uso la caché")
-    else:
-        todas, urls = filtrar(texto)
-        if urls:
-            try:
-                write_cache(texto, cache_path)
-            except OSError as e:
-                log(f"cemento: no se pudo escribir la caché de proxies ({type(e).__name__})")
-        else:
-            # Lista válida pero sin proxies de los rangos permitidos: no pisar una caché útil.
-            log(f"cemento: ningún proxy de la descarga ({len(todas)}) coincide con los prefijos; "
-                "uso la caché")
-    if not urls:
-        cache = read_cache(cache_path)
-        if cache is None:
-            raise ProxiesAgotados(
-                f"sin proxies utilizables: la descarga de {LIST_URL_ENV} falló o no trae proxies "
-                "de los prefijos de proxies.txt, y no hay caché")
-        todas, urls = filtrar(cache)
-        origen = "caché"
-    (rng or random).shuffle(urls)
-    log(f"cemento: {len(urls)} proxies de {len(todas)} ({origen}, filtrados por prefijo)")
-    if not urls:
-        raise ProxiesAgotados(
-            f"ningún proxy de la lista ({origen}) coincide con los prefijos de proxies.txt")
-    return ProxyList(urls, secretos)
+    """`etl.core.proxies.load_webshare_proxies` con los prefijos de `proxies.txt` por default.
+    Sin `list_url` -> lista vacía (conexión directa): acá NO se usa la caché sin la variable."""
+    return proxies.load_webshare_proxies(
+        list_url, prefixes=load_proxy_prefixes() if prefixes is None else prefixes,
+        nombre="cemento", cache_path=cache_path, http_get=http_get, rng=rng, headers=HEADERS,
+        log=log)
 
 
 def _host_no_ruteable(host: str | None) -> bool:

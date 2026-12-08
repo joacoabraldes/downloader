@@ -49,6 +49,13 @@ juradas del capítulo IV). El tramo 1996-2008 lo cubre el histórico (ver `load_
 
 El certificado del host está incompleto (falta la cadena intermedia): sin `verify=False` el
 request muere con "unable to get local issuer certificate". Mismo caso que ADEFA.
+
+## Ruta: directo y, si no llega, proxies AR
+
+Desde el 2026-11-20 la IP del server no completa ni el TCP contra este host (ConnectTimeout,
+hasta en la home), pero por un proxy argentino de Webshare conecta. Cada request va primero
+directo con timeout de conexión corto y, si el camino falla, rota por la lista AR
+(`etl.core.proxies.Rutas`). `RUTAS.ultima` dice qué ruta sirvió; `run.py` lo reporta.
 """
 from __future__ import annotations
 
@@ -57,11 +64,15 @@ import datetime as dt
 import io
 import re
 
-from etl.core import http
+from etl.core import proxies
 
 BASE = "https://estadisticas.energia.gob.ar"
 HEADERS = {"User-Agent": "Mozilla/5.0 (hidrocarburos ETL)"}
-TIMEOUT = 90
+TIMEOUT = 90  # de lectura; la conexión usa el timeout corto de `RUTAS`
+
+# Directo primero, después proxies AR. Una instancia por proceso: el directo caído y el proxy
+# que respondió quedan fijos entre las dos series.
+RUTAS = proxies.rutas_ar("hidrocarburos")
 
 # slice_id del panel "año-mes por tipo" de cada dashboard (68 = petróleo, 74 = gas).
 CHARTS = {"petroleo": 480, "gas": 492}
@@ -156,6 +167,6 @@ def get_serie(serie: str) -> dict[dt.date, dict[str, float]]:
     Un solo request trae todo el histórico de la fuente: no hay endpoint "por mes" y pedir el
     CSV entero cuesta ~9 KB, así que el incremental filtra en memoria (ver `run.py`).
     """
-    resp = http.fetch(chart_url(serie), headers=HEADERS, timeout=TIMEOUT, verify=False)
+    resp = RUTAS.fetch("GET", chart_url(serie), headers=HEADERS, timeout=TIMEOUT, verify=False)
     resp.encoding = "utf-8"
     return parse_csv(resp.text)

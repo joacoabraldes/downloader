@@ -64,9 +64,10 @@ def main(argv=None) -> None:
         try:
             datos, desconocidos = source.get_insumos()
         except Exception as e:
-            rep.error(f"no se pudo leer la fuente: {e}")
+            rep.error(f"no se pudo leer la fuente: {source.RUTAS.sanitize(e)}")
             rep.summary()
             return
+        rep.info(f"ruta: {source.RUTAS.ultima}")
 
         # Un concepto fuera del catálogo SE GUARDA igual (perder el dato es peor) pero se reporta
         # como falla: si es crudo, hasta clasificarlo queda fuera de `crudo_procesado` y lo

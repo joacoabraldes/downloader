@@ -34,6 +34,10 @@ lo reporta como falla, para que la corrida salga con código != 0. Un concepto d
 clasificar quedaría fuera de `crudo_procesado` y lo subestimaría en silencio.
 
 El certificado TLS del host está incompleto: va con `verify=False`, igual que ADEFA.
+
+Ruta: desde el 2026-11-20 la IP del server no completa el TCP contra este host, pero por un
+proxy argentino sí. El POST va primero directo con timeout de conexión corto y, si el camino
+falla, rota por la lista AR (`etl.core.proxies.Rutas`). `RUTAS.ultima` dice qué ruta sirvió.
 """
 from __future__ import annotations
 
@@ -43,19 +47,21 @@ import io
 import json
 import re
 import statistics
-import time
 import unicodedata
 
 import requests
 
-from etl.core import http
+from etl.core import proxies
 from . import config
 
 BASE = "https://estadisticas.energia.gob.ar"
 API_DATA = f"{BASE}/api/v1/chart/data"
 HEADERS = {"User-Agent": "Mozilla/5.0 (refinacion ETL)",
            "Content-Type": "application/json"}
-TIMEOUT = 120
+TIMEOUT = 120  # de lectura; la conexión usa el timeout corto de `RUTAS`
+
+# Directo primero, después proxies AR (ver `etl.core.proxies.Rutas`).
+RUTAS = proxies.rutas_ar("refinacion")
 
 INICIO = dt.date(2010, 1, 1)
 
@@ -143,30 +149,11 @@ def parse(texto: str) -> tuple[dict[dt.date, dict[str, float]], set[str]]:
 
 
 def _post_con_reintentos() -> requests.Response:
-    """POST con la MISMA política de reintentos que `etl.core.http`, sin duplicarla.
-
-    `http.fetch` es sólo GET. En vez de copiar los números de la política se importan de `http`:
-    si mañana se ajusta el backoff del repo, esto lo hereda.
-    """
-    espera = http.ESPERA_BASE
-    for intento in range(http.REINTENTOS):
-        ultimo = intento == http.REINTENTOS - 1
-        try:
-            resp = requests.post(API_DATA, headers=HEADERS, data=json.dumps(query_context()),
-                                 timeout=TIMEOUT, verify=False)
-        except http.ERRORES_DE_RED:
-            if ultimo:
-                raise
-            time.sleep(espera)
-            espera *= 2
-            continue
-        if resp.status_code in http.REINTENTABLES and not ultimo:
-            time.sleep(espera)
-            espera *= 2
-            continue
-        resp.raise_for_status()
-        return resp
-    raise RuntimeError(f"inalcanzable: {API_DATA}")
+    """POST con la MISMA política de reintentos que `etl.core.http` (la aplica `Rutas.fetch`,
+    que importa los números de `http` en vez de copiarlos). Cada intento va por la primera ruta
+    que responda: directo o, si el camino falla, proxies AR."""
+    return RUTAS.fetch("POST", API_DATA, headers=HEADERS, data=json.dumps(query_context()),
+                       timeout=TIMEOUT, verify=False)
 
 
 def get_insumos() -> tuple[dict[dt.date, dict[str, float]], set[str]]:
