@@ -1,7 +1,8 @@
 """ETL incremental de ventas de derivados al mercado interno (Sec. Energía -> Supabase).
 
 Un solo POST trae los 51 productos por mes desde 2010-01, así que se baja una vez y la ventana
-de meses se aplica en memoria (ver `source.py`).
+de meses se aplica en memoria (ver `source.py`). Si Superset falla, la serie sale del zip de
+argentina.gob.ar (desde 2020-01) y la columna `fuente` guarda esa URL.
 
 Los totales (`gasoil_mas_nafta`, `gasoil`, `nafta`, ...) NO se guardan como filas: se derivan en
 la vista `etl_ventas_combustibles_totales`, que es lo que permite redefinir un total sin backfill.
@@ -79,7 +80,13 @@ def main(argv=None) -> None:
             rep.error(f"no se pudo leer la fuente: {source.RUTAS.sanitize(e)}")
             rep.summary()
             return
-        rep.info(f"ruta: {source.RUTAS.ultima}")
+        fuente = source.ultima_fuente
+        if fuente == source.FUENTE_ZIP:
+            # El zip trae el mismo dato (verificado exacto): servir de él NO es falla. Se deja
+            # constancia de por qué cayó Superset para que se vea en el log.
+            rep.info(f"Superset no respondió ({source.falla_superset}); sirvió el zip de respaldo")
+        else:
+            rep.info(f"ruta: {source.RUTAS.ultima}")
 
         # Un producto que no está en el catálogo SE GUARDA igual (perder el dato es peor) pero
         # se reporta como falla: si es un refinado nuevo, hasta que se lo clasifique queda fuera
@@ -94,16 +101,17 @@ def main(argv=None) -> None:
         else:
             months = window.target_months(conn, table=config.TABLE, month=args.month,
                                           months_back=args.months_back)
-        rep.info(f"fuente: Superset Sec. Energia | la fuente trae {len(datos)} meses "
+        rep.info(f"fuente: {source.NOMBRES[fuente]} | la fuente trae {len(datos)} meses "
                  f"({min(datos):%Y-%m}..{max(datos):%Y-%m}) | ventana: "
                  f"{months[0]:%Y-%m}..{months[-1]:%Y-%m}")
 
-        fuente = source.API_DATA
+        # El zip arranca en 2020: antes de eso no es "no publicado", la fuente no llega.
+        inicio = source.INICIO_ZIP if fuente == source.FUENTE_ZIP else source.INICIO
         for fecha in months:
             productos = datos.get(fecha)
             if not productos:
-                # Antes de 2010 no es "no publicado", es que la fuente no llega hasta ahí.
-                if fecha >= source.INICIO:
+                # Antes del inicio no es "no publicado", es que la fuente no llega hasta ahí.
+                if fecha >= inicio:
                     rep.note(f"{fecha:%Y-%m}", "no publicado")
                 continue
             _guardar(conn, rep, fecha, productos, fuente, force=args.force)

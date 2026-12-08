@@ -20,7 +20,7 @@ Census X-13** reutilizable. La base es un **Postgres** (en el servidor: `10.0.16
 | `bovinos` | `etl_bovinos` | `Bovinos.xlsx` (1998→) + planilla MAGyP (1990-1997) | **.xls MAGyP** (link dentro de un PDF) |
 | `demanda_energia` | `etl_demanda_energia` | `energia.xlsx` (2005→) | **xlsx CAMMESA** (URL fija) |
 | `hidrocarburos` | `etl_hidrocarburos` | `petroleo.xlsx` + `Gas.xlsx` (1996→) | **API Superset** Sec. Energía (CSV por chart) |
-| `ventas_combustibles` | `etl_ventas_combustibles` | — (la fuente trae 2010→) | **API Superset** Sec. Energía (POST por producto) |
+| `ventas_combustibles` | `etl_ventas_combustibles` | — (la fuente trae 2010→) | **API Superset** Sec. Energía (POST por producto); respaldo: zip de argentina.gob.ar (pivot cache, 2020→) |
 | `refinacion` | `etl_refinacion` | — (la fuente trae 2010→) | **API Superset** Sec. Energía (POST por concepto) |
 | `escrituras_caba` | `etl_escrituras_caba` | — (los informes traen 2016-02→) | **API REST de WordPress** del Colegio de Escribanos |
 | `icc` | `etl_icc` | — (la planilla trae 1998→) | **.xls UTDT** (link resuelto por scrape) |
@@ -1580,6 +1580,11 @@ consulta sin login ni CSRF, igual que el GET. **Va con reintentos**: `http.fetch
 que `source._post_con_reintentos` importa la política de `etl.core.http` (intentos, backoff,
 códigos reintentables) en vez de copiar los números — si se ajusta el backoff del repo, esto lo
 hereda.
+
+**Respaldo.** Si Superset falla (desde fines de 2026-11 da 503 en todas las rutas), `get_ventas`
+cae al zip `td_ventas_mercado_1.zip` de argentina.gob.ar: el dato sale del pivot cache del xlsx
+(no de la hoja visible), arranca en 2020-01, coincide exacto con Superset y la columna `fuente`
+guarda la URL del zip. Detalle en el docstring de `source.py`.
 
 ### Las tres trampas
 
