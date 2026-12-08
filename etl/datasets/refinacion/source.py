@@ -60,7 +60,9 @@ HEADERS = {"User-Agent": "Mozilla/5.0 (refinacion ETL)",
            "Content-Type": "application/json"}
 TIMEOUT = 120  # de lectura; la conexión usa el timeout corto de `RUTAS`
 
-# Directo primero, después proxies AR (ver `etl.core.proxies.Rutas`).
+# Directo primero, después proxies AR (ver `etl.core.proxies.Rutas`). Sin fuente de respaldo:
+# usa el presupuesto total por defecto (`proxies.PRESUPUESTO`, 10 min). Peor caso de la corrida
+# ~13 min: 600 s + desborde de una conexión (12 s) y una lectura (120 s) + la lista de proxies.
 RUTAS = proxies.rutas_ar("refinacion")
 
 INICIO = dt.date(2010, 1, 1)

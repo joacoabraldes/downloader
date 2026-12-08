@@ -70,9 +70,16 @@ BASE = "https://estadisticas.energia.gob.ar"
 HEADERS = {"User-Agent": "Mozilla/5.0 (hidrocarburos ETL)"}
 TIMEOUT = 90  # de lectura; la conexión usa el timeout corto de `RUTAS`
 
+# Presupuesto total de reloj de CADA serie (todas las rutas, reintentos y descarga). Son dos
+# series y no hay fuente de respaldo: 5 min por serie deja la corrida entera acotada a ~14 min
+# en el peor caso (2 x (300 s + desborde de una conexión de 12 s y una lectura de 90 s) + la
+# lista de proxies), contra ~1 h 15 min sin tope (y sin límite si un servidor gotea bytes).
+# Una serie sana tarda segundos (~9 KB).
+PRESUPUESTO = 5 * 60
+
 # Directo primero, después proxies AR. Una instancia por proceso: el directo caído y el proxy
 # que respondió quedan fijos entre las dos series.
-RUTAS = proxies.rutas_ar("hidrocarburos")
+RUTAS = proxies.rutas_ar("hidrocarburos", presupuesto=PRESUPUESTO)
 
 # slice_id del panel "año-mes por tipo" de cada dashboard (68 = petróleo, 74 = gas).
 CHARTS = {"petroleo": 480, "gas": 492}

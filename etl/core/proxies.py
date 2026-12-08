@@ -39,6 +39,8 @@ from urllib.parse import quote, unquote, urlsplit
 
 import requests
 
+from etl.core import http  # http no depende de este módulo: no hay ciclo
+
 LIST_URL_ENV = "WEBSHARE_AR_LIST_URL"
 LIST_TIMEOUT = 20
 CACHE_FILE = os.path.join(os.path.expanduser("~"), ".cache", "downloader", "webshare_ar.txt")
@@ -269,12 +271,27 @@ def es_rechazo_de_proxy(resp) -> bool:
 
 DIRECTO = "directo"
 
+# Presupuesto total por defecto de `Rutas.fetch`, en segundos. Lo usa refinacion (hidrocarburos
+# pasa uno propio por serie), que NO tiene fuente de respaldo: tiene que alcanzar para aguantar
+# un corte transitorio (backoff 5+10+20 s, el directo muerto que cae en 12 s de conexión y
+# varios proxies con lecturas de hasta 90-120 s) sin dejar colgada la corrida del cron, que no
+# tiene timeout externo. 10 min = unas 4-5 lecturas lentas completas más el backoff, o decenas
+# de proxies muertos que fallan en la conexión; una corrida sana tarda segundos. Antes no había
+# tope: un proxy que acepta el TCP y se cuelga podía quemar ~45 min antes de fallar.
+PRESUPUESTO = 10 * 60
+
 
 class RutasAgotadas(requests.exceptions.ConnectionError):
     """Ni la conexión directa ni los proxies probados respondieron. Mensaje sin credenciales.
 
     Hereda de ConnectionError: para la política de reintentos de `etl.core.http` es una falla
     de red transitoria (el próximo intento rota a proxies que todavía no se probaron)."""
+
+
+class PresupuestoAgotado(RutasAgotadas, http.PresupuestoAgotado):
+    """Se acabó el presupuesto total de `Rutas.fetch` (todas las rutas y todos los reintentos).
+    Es RutasAgotadas (y por lo tanto ConnectionError): los `except` de los callers siguen
+    andando. Mensaje sin credenciales."""
 
 
 class Rutas:
@@ -295,14 +312,22 @@ class Rutas:
 
     `servidas` registra (método, url, ruta) por cada request que obtuvo respuesta; `ultima` es
     la ruta de la última. La ruta es `"directo"` o `"proxy host:puerto"`, nunca credenciales.
+
+    `presupuesto` es el tope TOTAL de reloj de cada `fetch` (todas las rutas, reintentos,
+    esperas y descarga del cuerpo); al agotarse levanta PresupuestoAgotado. Los timeouts de
+    cada intento se recortan a lo que queda y el cuerpo se baja en streaming mirando el reloj,
+    porque el timeout de lectura de requests es por lectura del socket, no total. Desborde
+    máximo sobre el deadline: una espera de conexión + una de lectura (ya recortadas), más la
+    descarga de la lista de proxies si justo toca bajarla (2 x LIST_TIMEOUT).
     """
 
     def __init__(self, nombre: str, loader, *, session=None, connect_timeout: float = 12,
-                 max_proxies: int = 5, log=print):
+                 max_proxies: int = 5, presupuesto: float = PRESUPUESTO, log=print):
         self.nombre = nombre
         self.session = session if session is not None else requests.Session()
         self.connect_timeout = connect_timeout
         self.max_proxies = max_proxies
+        self.presupuesto = presupuesto
         self.log = log
         self._loader = loader
         self._lista: ProxyList | None = None
@@ -345,14 +370,42 @@ class Rutas:
         self.ultima = ruta
         return resp
 
-    def request(self, method: str, url: str, *, timeout: float, **kw) -> requests.Response:
+    def _sin_presupuesto(self, url, fallas, deadline):
+        """PresupuestoAgotado (sanitizado) si ya pasó el deadline; si no, no hace nada."""
+        if deadline is not None and http.restante(deadline) <= 0:
+            raise PresupuestoAgotado(self.sanitize(
+                f"{self.nombre}: presupuesto de tiempo agotado para {url} antes de responder; "
+                f"probadas: " + (", ".join(fallas) or "ninguna"))) from None
+
+    def _intento(self, method, url, timeout, deadline, kw, proxy=None):
+        """Una request por una ruta, con timeouts recortados al deadline y, si hay deadline,
+        el cuerpo bajado en streaming con tope de reloj."""
+        t = http.recortar_timeout((self.connect_timeout, timeout), deadline)
+        extra = {} if proxy is None else {"proxies": {"http": proxy, "https": proxy}}
+        if deadline is not None:
+            extra["stream"] = True
+        resp = self.session.request(method, url, timeout=t, **extra, **kw)
+        if deadline is not None:
+            try:
+                http.leer_cuerpo(resp, deadline, contexto=f" de {url}")
+            except http.PresupuestoAgotado as e:
+                raise PresupuestoAgotado(self.sanitize(f"{self.nombre}: {e}")) from None
+        return resp
+
+    def request(self, method: str, url: str, *, timeout: float, deadline: float | None = None,
+                **kw) -> requests.Response:
         """Una request por la primera ruta que responda. `timeout` es el de lectura; la conexión
-        usa `connect_timeout`. `kw` va tal cual a `session.request` (headers, data, verify)."""
+        usa `connect_timeout`. `kw` va tal cual a `session.request` (headers, data, verify).
+
+        `deadline` (reloj `time.monotonic`, opcional): no se arranca una ruta pasado el
+        deadline, los timeouts se recortan a lo que queda y el cuerpo se baja con tope."""
         fallas = []
         if not self.directo_caido:
+            self._sin_presupuesto(url, fallas, deadline)
             try:
-                resp = self.session.request(method, url, timeout=(self.connect_timeout, timeout),
-                                            **kw)
+                resp = self._intento(method, url, timeout, deadline, kw)
+            except PresupuestoAgotado:
+                raise
             except ERRORES_DE_PROXY as e:
                 motivo = type(e).__name__
                 fallas.append(f"{DIRECTO} ({motivo})")
@@ -375,10 +428,11 @@ class Rutas:
             i = (self.actual + k) % n
             proxy = urls[i]
             label = proxy_label(proxy)
+            self._sin_presupuesto(url, fallas, deadline)
             try:
-                resp = self.session.request(method, url,
-                                            timeout=(self.connect_timeout, timeout),
-                                            proxies={"http": proxy, "https": proxy}, **kw)
+                resp = self._intento(method, url, timeout, deadline, kw, proxy=proxy)
+            except PresupuestoAgotado:
+                raise
             except ERRORES_DE_PROXY as e:
                 motivo = type(e).__name__
             else:
@@ -399,31 +453,48 @@ class Rutas:
             f"probados): " + ", ".join(fallas)))
 
     def fetch(self, method: str, url: str, *, timeout: float, reintentos: int | None = None,
-              **kw) -> requests.Response:
+              presupuesto: float | None = None, **kw) -> requests.Response:
         """`request` con la MISMA política de reintentos que `etl.core.http.fetch` (intentos,
         backoff y status reintentables se importan de ahí, no se copian). Devuelve la Response
-        ya validada (`raise_for_status`); en el último intento la falla se propaga."""
-        from etl.core import http  # import local: http no depende de este módulo
+        ya validada (`raise_for_status`); en el último intento la falla se propaga.
 
+        `presupuesto` (segundos; default `self.presupuesto`) es el tope TOTAL de la llamada.
+        Al agotarse levanta PresupuestoAgotado, que no se reintenta. El backoff nunca duerme
+        más allá del deadline: si la espera no entra en lo que queda, corta ya."""
         reintentos = http.REINTENTOS if reintentos is None else reintentos
+        presupuesto = self.presupuesto if presupuesto is None else presupuesto
+        deadline = time.monotonic() + presupuesto
         espera = http.ESPERA_BASE
         for intento in range(reintentos):
             ultimo = intento == reintentos - 1
             try:
-                resp = self.request(method, url, timeout=timeout, **kw)
-            except http.ERRORES_DE_RED:
+                resp = self.request(method, url, timeout=timeout, deadline=deadline, **kw)
+            except PresupuestoAgotado:
+                raise
+            except http.ERRORES_DE_RED as e:
                 if ultimo:
                     raise
-                time.sleep(espera)
+                self._esperar(espera, deadline, url, presupuesto, intento + 1, e)
                 espera *= 2
                 continue
             if resp.status_code in http.REINTENTABLES and not ultimo:
-                time.sleep(espera)
+                self._esperar(espera, deadline, url, presupuesto, intento + 1,
+                              f"HTTP {resp.status_code}")
                 espera *= 2
                 continue
             resp.raise_for_status()
             return resp
         raise RuntimeError(f"inalcanzable: {url}")  # el loop sale por return o raise
+
+    def _esperar(self, espera, deadline, url, presupuesto, intentos, falla) -> None:
+        """Backoff acotado al deadline: si la espera no entra en lo que queda, dormir para
+        después no tener tiempo de intentar no sirve; se corta con PresupuestoAgotado."""
+        if http.restante(deadline) <= espera:
+            raise PresupuestoAgotado(self.sanitize(
+                f"{self.nombre}: presupuesto de {presupuesto:.0f} s agotado para {url} tras "
+                f"{intentos} intento(s) (no alcanza para esperar {espera:.0f} s y reintentar); "
+                f"última falla: {falla}")) from None
+        time.sleep(espera)
 
 
 def rutas_ar(nombre: str, *, prefixes: list[str] | None = None, **kw) -> Rutas:

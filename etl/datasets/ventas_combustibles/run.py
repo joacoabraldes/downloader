@@ -34,6 +34,14 @@ import urllib3
 from etl.core import db, desest_params, report, seasonal, window
 from . import config, source
 
+# Largo máximo del motivo de la caída de Superset en el log: un error de requests con la cadena
+# de causas (y varios proxies) puede ocupar pantallas.
+MAX_MOTIVO = 300
+
+
+def _recortar(texto: str, n: int = MAX_MOTIVO) -> str:
+    return texto if len(texto) <= n else texto[:n - 1] + "…"
+
 
 def _guardar(conn, rep, fecha, productos, fuente, *, force: bool) -> None:
     """Snapshotea los productos del mes.
@@ -81,10 +89,27 @@ def main(argv=None) -> None:
             rep.summary()
             return
         fuente = source.ultima_fuente
+        descartado = None
         if fuente == source.FUENTE_ZIP:
             # El zip trae el mismo dato (verificado exacto): servir de él NO es falla. Se deja
-            # constancia de por qué cayó Superset para que se vea en el log.
-            rep.info(f"Superset no respondió ({source.falla_superset}); sirvió el zip de respaldo")
+            # constancia de por qué cayó Superset para que se vea en el log. `falla_superset`
+            # ya viene sanitizado; se recorta DESPUÉS, para no cortar un secreto a la mitad.
+            rep.info(f"Superset no respondió ({_recortar(source.falla_superset or '')}); "
+                     "sirvió el zip de respaldo")
+            lz = source.lectura_zip
+            if lz is not None:
+                rep.info(f"zip: {lz.registros:,} registros, {lz.omitidos:,} omitidos sin "
+                         f"cantidad o producto".replace(",", "."))
+                c = lz.control
+                if c is not None:
+                    detalle = (f"volumen m3 refinados al {c.cociente:.1%} de {c.referencia} "
+                               f"(umbral {source.UMBRAL_VOLUMEN:.0%})")
+                    if c.descartado:
+                        # No es falla: el mes vuelve a entrar cuando el zip lo traiga completo.
+                        descartado = c.mes
+                        rep.note(f"{c.mes:%Y-%m}", f"descartado por incompleto: {detalle}")
+                    else:
+                        rep.info(f"último mes del zip {c.mes:%Y-%m}: {detalle}")
         else:
             rep.info(f"ruta: {source.RUTAS.ultima}")
 
@@ -111,7 +136,8 @@ def main(argv=None) -> None:
             productos = datos.get(fecha)
             if not productos:
                 # Antes del inicio no es "no publicado", es que la fuente no llega hasta ahí.
-                if fecha >= inicio:
+                # El mes descartado por volumen ya quedó anotado arriba.
+                if fecha >= inicio and fecha != descartado:
                     rep.note(f"{fecha:%Y-%m}", "no publicado")
                 continue
             _guardar(conn, rep, fecha, productos, fuente, force=args.force)
