@@ -14,7 +14,7 @@ from unittest import mock
 
 import requests
 
-from etl.core import proxies
+from etl.core import pivot_cache, proxies
 from etl.datasets.ventas_combustibles import config, run, source
 
 NS = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
@@ -129,14 +129,14 @@ class ParseZip(unittest.TestCase):
         # Vaciar cada <r> no alcanza: quedan colgados de la raíz (~1,46 M en el zip real). Se
         # intercepta `iterparse` para mirar la raíz al terminar: no tiene que retener ninguno.
         raices = []
-        real = source.iterparse
+        real = pivot_cache.iterparse
 
         def espia(f, events=None):
             for ev, el in real(f, events=events):
                 if not raices:
                     raices.append(el)
                 yield ev, el
-        with mock.patch.object(source, "iterparse", espia):
+        with mock.patch.object(pivot_cache, "iterparse", espia):
             meses, _ = source.parse_zip(_zip(_xlsx(REGISTROS)))
         self.assertTrue(raices[0].tag.endswith("pivotCacheRecords"))
         self.assertEqual(len(raices[0]), 0)

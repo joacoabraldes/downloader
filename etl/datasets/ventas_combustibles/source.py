@@ -99,12 +99,10 @@ import json
 import re
 import statistics
 import unicodedata
-import zipfile
-from xml.etree.ElementTree import iterparse, fromstring
 
 import requests
 
-from etl.core import http, proxies
+from etl.core import http, pivot_cache, proxies
 from . import config
 
 BASE = "https://estadisticas.energia.gob.ar"
@@ -161,7 +159,6 @@ ultima_fuente: str | None = None
 falla_superset: str | None = None
 lectura_zip: "LecturaZip | None" = None
 
-_NS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 _CAMPOS_ZIP = ("anio", "mes", "producto", "cantidad")
 
 # Sufijo de unidad pegado al nombre del producto ('Fueloil(Ton)'), que se saca antes de
@@ -294,44 +291,6 @@ def _sin_placeholders(meses: dict[dt.date, dict[str, float]]) -> dict[dt.date, d
     return meses
 
 
-def _valor(el) -> str | None:
-    """Valor de un ítem del pivot cache (`<n>`, `<s>`, `<d>`, `<b>`, `<e>`); `<m/>` = None."""
-    return None if el.tag == _NS + "m" else el.get("v")
-
-
-def _abrir_xlsx(contenido: bytes) -> zipfile.ZipFile:
-    """El zip de descarga trae un único .xlsx adentro; se acepta también el .xlsx pelado."""
-    z = zipfile.ZipFile(io.BytesIO(contenido))
-    if any(n.startswith("xl/") for n in z.namelist()):
-        return z
-    xlsx = [n for n in z.namelist() if n.lower().endswith(".xlsx")]
-    if len(xlsx) != 1:
-        raise FormatoInesperado(f"el zip no trae un único .xlsx: {z.namelist()}")
-    return zipfile.ZipFile(io.BytesIO(z.read(xlsx[0])))
-
-
-def _pivot_cache(x: zipfile.ZipFile) -> tuple[list[str], list[list[str | None]], str]:
-    """(nombres de campo, dominio de cada campo, nombre del XML de registros).
-
-    Se elige el pivot cache que tenga los campos que hacen falta, en vez de fijar el `1`.
-    El XML de registros lleva el mismo número que la definición (convención de Excel).
-    """
-    defs = sorted(n for n in x.namelist()
-                  if re.fullmatch(r"xl/pivotCache/pivotCacheDefinition\d+\.xml", n))
-    for nombre in defs:
-        raiz = fromstring(x.read(nombre))
-        campos = raiz.findall(f"{_NS}cacheFields/{_NS}cacheField")
-        nombres = [c.get("name") for c in campos]
-        if set(_CAMPOS_ZIP) <= set(nombres):
-            dominios = [[_valor(it) for it in c.iterfind(f"{_NS}sharedItems/*")]
-                        for c in campos]
-            registros = nombre.replace("Definition", "Records")
-            if registros not in x.namelist():
-                raise FormatoInesperado(f"falta {registros} en el xlsx")
-            return nombres, dominios, registros
-    raise FormatoInesperado(f"ningún pivot cache trae los campos {_CAMPOS_ZIP}")
-
-
 def _volumen(productos: dict[str, float]) -> float:
     return sum(v for serie, v in productos.items() if serie in _SERIES_VOLUMEN)
 
@@ -362,47 +321,24 @@ def _ultimo_mes_bajo(meses: dict[dt.date, dict[str, float]]) -> ControlVolumen |
 def leer_zip(contenido: bytes) -> LecturaZip:
     """Zip (o .xlsx) de argentina.gob.ar -> datos + contadores + control de volumen.
 
-    Suma `cantidad` por (anio, mes, producto) recorriendo el pivot cache en streaming: el XML de
-    registros pesa ~160 MB y cargarlo entero es lo que no hay que hacer. Tampoco alcanza con
-    vaciar cada `<r>` (`el.clear()`): el elemento vacío sigue colgado de la raíz y con ~1,46 M
-    registros eso son ~140 MB de pico. Se toma la raíz en el primer evento y se la vacía después
-    de cada registro, así la memoria queda plana.
+    Suma `cantidad` por (anio, mes, producto) recorriendo el pivot cache en streaming con
+    `etl.core.pivot_cache.registros` (el XML de registros pesa ~160 MB; ahí está por qué la
+    memoria queda plana).
     """
-    x = _abrir_xlsx(contenido)
-    nombres, dominios, registros = _pivot_cache(x)
-    ia, im, ip, iq = (nombres.index(n) for n in _CAMPOS_ZIP)
-    necesarios = {ia, im, ip, iq}
-    tag_r = _NS + "r"
-
     sumas: dict[tuple[dt.date, str], float] = collections.defaultdict(float)
     desconocidos: set[str] = set()
     leidos = omitidos = 0
-    with x.open(registros) as f:
-        eventos = iterparse(f, events=("start", "end"))
-        _, raiz = next(eventos)
-        for evento, el in eventos:
-            if evento != "end" or el.tag != tag_r:
-                continue
-            vals: dict[int, str | None] = {}
-            for i, c in enumerate(el):
-                if i not in necesarios:
-                    continue
-                if c.tag == _NS + "x":
-                    vals[i] = dominios[i][int(c.get("v"))]
-                else:
-                    vals[i] = _valor(c)
-            raiz.clear()  # suelta este <r> (y los anteriores): memoria plana
-            leidos += 1
-            if len(vals) != len(necesarios):
-                raise FormatoInesperado(f"registro del pivot cache con campos de menos: {vals}")
-            try:
-                fecha = dt.date(int(float(vals[ia])), int(float(vals[im])), 1)
-            except (TypeError, ValueError):
-                raise FormatoInesperado(f"anio/mes inesperado: {vals[ia]!r}/{vals[im]!r}")
-            if vals[iq] is None or vals[ip] is None:
-                omitidos += 1
-                continue
-            sumas[(fecha, _serie(vals[ip], desconocidos))] += float(vals[iq])
+    for anio, mes, producto, cantidad in pivot_cache.registros(
+            contenido, _CAMPOS_ZIP, error=FormatoInesperado):
+        leidos += 1
+        try:
+            fecha = dt.date(int(float(anio)), int(float(mes)), 1)
+        except (TypeError, ValueError):
+            raise FormatoInesperado(f"anio/mes inesperado: {anio!r}/{mes!r}")
+        if cantidad is None or producto is None:
+            omitidos += 1
+            continue
+        sumas[(fecha, _serie(producto, desconocidos))] += float(cantidad)
 
     if leidos and omitidos / leidos > MAX_OMITIDOS:
         raise FormatoInesperado(

@@ -379,9 +379,9 @@ class FuentesEnergiaTest(unittest.TestCase):
     verify=False que antes."""
 
     def test_post_refinacion_y_ventas(self):
-        # ventas tiene respaldo: presupuesto corto y 2 intentos. refinacion, el default.
-        extras = {refi: {}, ventas: {"reintentos": ventas.REINTENTOS_SUPERSET,
-                                     "presupuesto": ventas.PRESUPUESTO_SUPERSET}}
+        # Los dos tienen respaldo (el zip): presupuesto corto y 2 intentos.
+        extras = {mod: {"reintentos": mod.REINTENTOS_SUPERSET,
+                        "presupuesto": mod.PRESUPUESTO_SUPERSET} for mod in (refi, ventas)}
         for mod in (refi, ventas):
             with self.subTest(mod=mod.__name__):
                 rutas = mock.Mock()
@@ -393,7 +393,9 @@ class FuentesEnergiaTest(unittest.TestCase):
                     **extras[mod])
 
     def test_presupuestos_por_dataset(self):
-        self.assertEqual(refi.RUTAS.presupuesto, proxies.PRESUPUESTO)
+        self.assertEqual(refi.RUTAS.presupuesto, refi.PRESUPUESTO_SUPERSET)
+        self.assertLessEqual(refi.PRESUPUESTO_SUPERSET, 3 * 60)
+        self.assertLessEqual(refi.REINTENTOS_SUPERSET, 2)
         self.assertEqual(hidro.RUTAS.presupuesto, hidro.PRESUPUESTO)
         self.assertEqual(ventas.RUTAS.presupuesto, ventas.PRESUPUESTO_SUPERSET)
         self.assertLessEqual(ventas.PRESUPUESTO_SUPERSET, 3 * 60)

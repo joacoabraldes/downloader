@@ -1,7 +1,9 @@
 """ETL incremental de insumos procesados por las refinerías (Sec. Energía -> Supabase).
 
 Un solo POST trae los 36 conceptos por mes desde 2010-01, así que se baja una vez y la ventana
-de meses se aplica en memoria (ver `source.py`).
+de meses se aplica en memoria (ver `source.py`). Si Superset no responde, sirve el zip de
+argentina.gob.ar (2020-01 →, mismo dato): no es falla, queda anotado en el log y la URL del zip
+va a la columna `fuente`.
 
 Los agregados (`crudo_procesado`, `otros_insumos`, `total_procesado` y el crudo por cuenca) NO se
 guardan como filas: se derivan en `etl_refinacion_totales` y aparecen en `etl_refinacion_actual`
@@ -24,6 +26,14 @@ import urllib3
 
 from etl.core import db, report, window
 from . import config, source
+
+# Largo máximo del motivo de la caída de Superset en el log: un error de requests con la cadena
+# de causas (y varios proxies) puede ocupar pantallas.
+MAX_MOTIVO = 300
+
+
+def _recortar(texto: str, n: int = MAX_MOTIVO) -> str:
+    return texto if len(texto) <= n else texto[:n - 1] + "…"
 
 
 def _guardar(conn, rep, fecha, conceptos, fuente, *, force: bool) -> None:
@@ -67,7 +77,31 @@ def main(argv=None) -> None:
             rep.error(f"no se pudo leer la fuente: {source.RUTAS.sanitize(e)}")
             rep.summary()
             return
-        rep.info(f"ruta: {source.RUTAS.ultima}")
+        fuente = source.ultima_fuente
+        descartado = None
+        if fuente == source.FUENTE_ZIP:
+            # El zip trae el mismo dato (verificado exacto): servir de él NO es falla. Se deja
+            # constancia de por qué cayó Superset. `falla_superset` ya viene sanitizado; se
+            # recorta DESPUÉS, para no cortar un secreto a la mitad.
+            rep.info(f"Superset no respondió ({_recortar(source.falla_superset or '')}); "
+                     "sirvió el zip de respaldo")
+            lz = source.lectura_zip
+            if lz is not None:
+                rep.info(f"zip: {lz.registros:_} registros, {lz.omitidos:_} omitidos sin "
+                         f"cantidad o concepto, {lz.rectificados:_} rectificados"
+                         .replace("_", "."))
+                c = lz.control
+                if c is not None:
+                    detalle = (f"crudo procesado al {c.cociente:.1%} de {c.referencia} "
+                               f"(umbral {source.UMBRAL_VOLUMEN:.0%})")
+                    if c.descartado:
+                        # No es falla: el mes vuelve a entrar cuando el zip lo traiga completo.
+                        descartado = c.mes
+                        rep.note(f"{c.mes:%Y-%m}", f"descartado por incompleto: {detalle}")
+                    else:
+                        rep.info(f"último mes del zip {c.mes:%Y-%m}: {detalle}")
+        else:
+            rep.info(f"ruta: {source.RUTAS.ultima}")
 
         # Un concepto fuera del catálogo SE GUARDA igual (perder el dato es peor) pero se reporta
         # como falla: si es crudo, hasta clasificarlo queda fuera de `crudo_procesado` y lo
@@ -82,17 +116,20 @@ def main(argv=None) -> None:
         else:
             months = window.target_months(conn, table=config.TABLE, month=args.month,
                                           months_back=args.months_back)
-        rep.info(f"fuente: Superset Sec. Energia (insumos a refineria) | la fuente trae "
+        rep.info(f"fuente: {source.NOMBRES[fuente]} (insumos a refineria) | la fuente trae "
                  f"{len(datos)} meses ({min(datos):%Y-%m}..{max(datos):%Y-%m}) | ventana: "
                  f"{months[0]:%Y-%m}..{months[-1]:%Y-%m}")
 
+        # El zip arranca en 2020: antes de eso no es "no publicado", la fuente no llega.
+        inicio = source.INICIO_ZIP if fuente == source.FUENTE_ZIP else source.INICIO
         for fecha in months:
             conceptos = datos.get(fecha)
             if not conceptos:
-                if fecha >= source.INICIO:
+                # El mes descartado por volumen ya quedó anotado arriba.
+                if fecha >= inicio and fecha != descartado:
                     rep.note(f"{fecha:%Y-%m}", "no publicado")
                 continue
-            _guardar(conn, rep, fecha, conceptos, source.API_DATA, force=args.force)
+            _guardar(conn, rep, fecha, conceptos, fuente, force=args.force)
         rep.summary()
     finally:
         conn.close()

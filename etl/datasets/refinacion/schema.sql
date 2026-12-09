@@ -29,8 +29,8 @@ create table if not exists etl_refinacion (
   serie       text   not null,             -- slug del concepto, ej. 'crudo_neuquina_neuquen'
   date        date   not null,             -- primer dia del mes
   valor       double precision,            -- METROS CUBICOS (unidad unica del dataset)
-  estado      text,                        -- definitivo (Superset) / desestacionalizado (X-13)
-  fuente      text,
+  estado      text,                        -- definitivo (Superset o zip) / desestacionalizado (X-13)
+  fuente      text,                        -- URL del POST de Superset o del zip de argentina.gob.ar
   parametros  jsonb,
   ingested_at timestamptz not null default now()
 );
