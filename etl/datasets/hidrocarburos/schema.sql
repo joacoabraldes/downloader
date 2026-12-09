@@ -5,13 +5,15 @@
 -- (`<serie>_convencional` / `_shale` / `_tight`), que la fuente trae en el mismo CSV.
 --
 -- OJO CON LAS UNIDADES: no son las mismas entre series. `petroleo` está en MILES de m3 y
--- `gas` en MILLONES de m3. Las dos salen de dividir por 1000 lo que publica la fuente (que
--- viene en miles de m3 en ambos datasets, aunque la columna del de gas se llame
--- `cantidad_mm3`). Ver el docstring de source.py.
+-- `gas` en MILLONES de m3. Las dos salen de dividir por 1000 lo que publica la fuente (m3 en
+-- petróleo, miles de m3 en gas). Ver el docstring de source.py.
 --
 -- Modelo append-only: cada corrida inserta un snapshot nuevo con su ingested_at; nunca se
--- pisa un dato. Conviven el histórico (Excel, 1996→2008 para los totales) y lo que baja de
--- Superset (2009→, todas las series).
+-- pisa un dato. Conviven el histórico (Excel, 1996→2008 para los totales) y lo que baja del
+-- CKAN de datos.energia.gob.ar (2009→, todas las series). Hasta noviembre de 2026 el
+-- 'provisorio' venía del Superset de estadisticas.energia.gob.ar; el 2026-12 se recargó entero
+-- desde el CKAN (clasifica distinto el tipo de recurso, ver source.py) y esas filas viejas
+-- quedan debajo del último snapshot.
 
 create table if not exists etl_hidrocarburos (
   id          bigint generated always as identity primary key,
@@ -20,8 +22,8 @@ create table if not exists etl_hidrocarburos (
                 'gas',      'gas_convencional',      'gas_shale',      'gas_tight')),
   date        date   not null,                 -- primer día del mes
   valor       double precision,                -- petroleo: miles de m3 | gas: millones de m3
-  estado      text,                            -- NULL=histórico (Excel) / provisorio (Superset) / desestacionalizado (X-13)
-  fuente      text,                            -- 'excel historico' / URL del chart de Superset / 'census x13'
+  estado      text,                            -- NULL=histórico (Excel) / provisorio (CKAN) / desestacionalizado (X-13)
+  fuente      text,                            -- 'excel historico' / URL del recurso CKAN / 'census x13'
   parametros  jsonb,                           -- solo en desest: parámetros de la corrida X-13
   ingested_at timestamptz not null default now()
 );
@@ -35,15 +37,15 @@ create unique index if not exists etl_hidrocarburos_desest_uq
   on etl_hidrocarburos (serie, date)
   where estado = 'desestacionalizado';
 
--- Serie observada "actual" por (serie, mes): último snapshot, priorizando Superset
+-- Serie observada "actual" por (serie, mes): último snapshot, priorizando el dato primario
 -- (provisorio) sobre el histórico del Excel, excluyendo la desestacionalizada.
 --
--- Por qué Superset gana en el solapamiento (2009→): es la fuente PRIMARIA —las declaraciones
--- juradas por pozo del capítulo IV— mientras que el histórico del Excel viene de una
--- compilación secundaria del Ministerio de Economía (dataset 41 de la Subsecretaría de
--- Programación Macroeconómica), que corre ~1% por debajo desde 2019 porque no absorbe las
--- correcciones retroactivas de las DDJJ. En 2009-2013 las dos coinciden con 0,000%, así que
--- el empalme del histórico con Superset NO produce escalón de nivel.
+-- Por qué el primario gana en el solapamiento (2009→): son las declaraciones juradas por pozo
+-- del capítulo IV, mientras que el histórico del Excel viene de una compilación secundaria del
+-- Ministerio de Economía (dataset 41 de la Subsecretaría de Programación Macroeconómica), que
+-- no absorbe las correcciones retroactivas de las DDJJ. El Superset coincidía con el Excel al
+-- 0,000% en 2009-2013 (empalme sin escalón); el CKAN coincide en gas pero en petróleo queda
+-- +1,0% arriba desde 2009, así que el empalme dic-2008 -> ene-2009 tiene ese escalón.
 --
 -- `provisorio`, no `definitivo`, a propósito: el número se revisa hacia atrás cuando los
 -- productores rectifican, y así queda dicho.

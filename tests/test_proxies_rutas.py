@@ -401,12 +401,15 @@ class FuentesEnergiaTest(unittest.TestCase):
 
     def test_get_hidrocarburos(self):
         rutas = mock.Mock()
-        rutas.fetch.return_value = mock.Mock(text="indice_tiempo,Shale Oil\n2026-07,1000\n")
+        rutas.fetch.return_value = mock.Mock(text=(
+            "indice_tiempo,cuenca_austral,cuenca_gsj,cuenca_neuquina,cuenca_noroeste,"
+            "cuenca_cuyana,total,total_diario,shale,tight,part_no_conv,kbbl_diario\n"
+            "2026-07,1,1,1,1,1,5,0,1,1,0,0\n"))
+        url = "https://datos.energia.gob.ar/x/serie.csv"
         with mock.patch.object(hidro, "RUTAS", rutas):
-            datos = hidro.get_serie("petroleo")
-        rutas.fetch.assert_called_once_with("GET", hidro.chart_url("petroleo"),
-                                            headers=hidro.HEADERS, timeout=hidro.TIMEOUT,
-                                            verify=False)
+            datos = hidro.get_serie("petroleo", url)
+        rutas.fetch.assert_called_once_with("GET", url, headers=hidro.HEADERS,
+                                            timeout=hidro.TIMEOUT)
         self.assertEqual(len(datos), 1)
 
     def test_instancias_por_dataset(self):

@@ -12,9 +12,9 @@ Las hojas tienen basura debajo del rango de datos (bloques pegados a mano, filas
 por eso se corta en `FILAS` y no en `ws.max_row`.
 
 El histórico cubre 1996→2026, pero de 2009 en adelante el `run.py` re-publica el mismo mes
-como 'provisorio' con el dato primario de Superset, que en la vista `_actual` tiene prioridad.
-Las dos fuentes coinciden con 0,000% en 2009-2013, así que el empalme no produce escalón; de
-2019 en adelante el histórico corre ~1% por debajo (ver el docstring de `schema.sql`).
+como 'provisorio' con el dato primario del CKAN, que en la vista `_actual` tiene prioridad. En
+gas las dos fuentes coinciden (0,00% en 2009-2013); en petróleo el CKAN queda +1,0..2,0% arriba,
+así que el empalme dic-2008 -> ene-2009 tiene un escalón de ~1 punto (ver `source.py`).
 
 El desagregado por tipo de recurso no tiene histórico: arranca en 2009 y lo carga `run.py`.
 

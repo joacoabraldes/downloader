@@ -1,25 +1,30 @@
 """ETL incremental de producción de hidrocarburos (Secretaría de Energía -> Supabase).
 
-Baja de Superset la serie mensual de petróleo y la de gas, y snapshotea con estado='provisorio'
-el total del mes y su desagregado por tipo de recurso. Al final, sólo si hubo datos nuevos o
-actualizados, desestacionaliza los dos totales por separado (X-13).
+Baja del CKAN de datos.energia.gob.ar la serie mensual de petróleo y la de gas, y snapshotea
+con estado='provisorio' el total del mes y su desagregado por tipo de recurso. Al final, sólo si
+hubo datos nuevos o actualizados, desestacionaliza los dos totales por separado (X-13).
 
 A diferencia de los ETLs que piden un archivo por mes (automotriz, cemento), acá **un solo
-request trae la serie entera** (2009 → último mes publicado, ~9 KB). Así que se baja una vez
-por serie y la ventana de meses se aplica en memoria: no hay nada que ahorrar pidiendo menos.
+request trae la serie entera** (el archivo trae 2006 → último mes publicado, ~30 KB; se carga
+desde 2009, ver `source.py`). Así que se baja una vez por serie y la ventana de meses se aplica
+en memoria: no hay nada que ahorrar pidiendo menos. Antes, un package_show resuelve la URL
+vigente de cada recurso (cambia con cada versión).
 
 Ventana de meses: por default se pone al día desde el último mes que hay en la base
 (re-chequeando los últimos meses por revisiones) hasta hoy. Las revisiones importan más acá
 que en otras fuentes: los productores rectifican declaraciones juradas hacia atrás y el
-dashboard refleja el último estado, así que un mes ya cargado puede cambiar.
+archivo refleja el último estado, así que un mes ya cargado puede cambiar.
 
 Flags:
   --month YYYY-MM        procesar solo ese mes
   --months-back N        últimos N meses a revisar (override de la ventana auto)
-  --all                  procesar TODOS los meses que trae la fuente (2009→). Es el backfill
-                         inicial: sin esto, una base recién cargada con `load-history` se queda
-                         con el histórico del Excel en 2009-2026 y nunca ve el dato primario.
-  --force                insertar snapshot aunque no haya cambiado
+  --all                  procesar TODOS los meses que se cargan de la fuente (2009→). Es el
+                         backfill inicial: sin esto, una base recién cargada con
+                         `load-history` se queda con el histórico del Excel en 2009-2026 y
+                         nunca ve el dato primario.
+  --force                insertar snapshot aunque no haya cambiado. Con --all es la recarga
+                         completa desde el CKAN (2026-12): sin --force, los meses donde el CKAN
+                         coincide con el Superset (shale) se quedarían con `fuente` del Superset.
   --no-desest            saltear la desestacionalización X-13
   --x13-out DIR          guardar la salida completa de X-13 en DIR
 
@@ -30,8 +35,6 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 
-import urllib3
-
 from etl.core import db, desest_params, report, seasonal, window
 from . import config, source
 
@@ -40,7 +43,7 @@ def _guardar(conn, rep, serie, fecha, datos, fuente, *, force: bool) -> None:
     """Snapshotea el total del mes y sus tres tipos de recurso.
 
     El TOTAL se imprime como ítem y los tipos sólo se cuentan (`tally`): son 4 filas por serie
-    y por mes, y con `--all` (211 meses x 2 series) el log se volvería ilegible. Los tipos
+    y por mes, y con `--all` (214 meses x 2 series) el log se volvería ilegible. Los tipos
     igual entran en los contadores del `resumen [...]`, así que un cambio no se pierde.
     """
     status = db.insert_if_changed(
@@ -61,13 +64,17 @@ def _guardar(conn, rep, serie, fecha, datos, fuente, *, force: bool) -> None:
         ))
 
 
-def process_serie(conn, rep, serie, months, *, force: bool) -> None:
-    """Baja la serie completa y snapshotea los meses de la ventana que la fuente ya publicó."""
-    fuente = source.chart_url(serie)
+def process_serie(conn, rep, serie, url, months, *, force: bool) -> None:
+    """Baja la serie completa de `url` y snapshotea los meses de la ventana que la fuente ya
+    publicó. La URL del recurso queda como `fuente` de cada fila."""
+    fuente = url
     try:
-        data = source.get_serie(serie)
+        data = source.get_serie(serie, url)
     except Exception as e:  # red caída, CSV con un concepto nuevo, etc.
         rep.error(f"{serie}: {source.RUTAS.sanitize(e)}")
+        return
+    if not data:
+        rep.error(f"{serie}: la fuente no trae meses desde {source.INICIO:%Y-%m}")
         return
     rep.info(f"{serie}: la fuente trae {len(data)} meses "
              f"({min(data):%Y-%m}..{max(data):%Y-%m}) | ruta: {source.RUTAS.ultima}")
@@ -96,7 +103,6 @@ def main(argv=None) -> None:
     ap.add_argument("--x13-out", metavar="DIR",
                     help="guardar la salida de X-13 (html/factores/diagnósticos) en DIR")
     args = ap.parse_args(argv)
-    urllib3.disable_warnings()  # cert incompleto de estadisticas.energia.gob.ar (verify=False)
 
     conn = db.get_conn()
     try:
@@ -109,10 +115,20 @@ def main(argv=None) -> None:
             months = window.target_months(conn, table=config.TABLE, month=args.month,
                                           months_back=args.months_back)
         rep = report.Report("hidrocarburos", "run")
-        rep.info(f"fuente: Superset Sec. Energia | meses: "
+        rep.info(f"fuente: CKAN datos.energia.gob.ar ({source.DATASET}) | meses: "
                  f"{months[0]:%Y-%m}..{months[-1]:%Y-%m}")
+        try:
+            urls = source.get_recursos()
+        except Exception as e:  # red caída, package_show distinto, recurso ambiguo
+            urls = {}
+            rep.error(f"package_show: {source.RUTAS.sanitize(e)}")
+        else:
+            rep.info("recursos: " + " | ".join(f"{s}: {u.rsplit('/', 1)[-1]}"
+                                                for s, u in urls.items())
+                     + f" | ruta: {source.RUTAS.ultima}")
         for serie in config.TOTALES:
-            process_serie(conn, rep, serie, months, force=args.force)
+            if serie in urls:
+                process_serie(conn, rep, serie, urls[serie], months, force=args.force)
         rep.summary()
 
         if args.no_desest:
