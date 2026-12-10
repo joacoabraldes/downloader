@@ -120,25 +120,63 @@ def _valor(celda, donde: str) -> float | None:
     raise ValueError(f"valor no numérico {celda.value!r} en {donde}")
 
 
-def _fila_encabezado(hoja, encabezados: dict[int, str]) -> int:
-    """Fila donde col0 dice 'Período' y cada columna leída trae su encabezado esperado."""
+_VACIA = xlrd.sheet.Cell(xlrd.XL_CELL_EMPTY, "")
+
+
+def _celda(hoja, r: int, c: int):
+    """`hoja.cell(r, c)`, pero una columna más allá del largo de la fila es una celda vacía.
+
+    xlrd guarda filas de largo variable: si el INDEC saca una columna, `hoja.cell` revienta con
+    IndexError en vez de devolver vacío, y esa excepción no la ataja nadie (se cae el run entero
+    en lugar de caer al respaldo).
+    """
+    return hoja.cell(r, c) if c < hoja.row_len(r) else _VACIA
+
+
+def _fila_encabezado(hoja) -> int:
+    """Fila donde col0 dice 'Período'."""
     for r in range(min(FILAS_ENCABEZADO, hoja.nrows)):
-        if meses.normalizar(_texto(hoja.cell(r, 0))) != "periodo":
-            continue
-        recibido = {c: _texto(hoja.cell(r, c)) for c in encabezados}
-        if all(meses.normalizar(recibido[c]) == meses.normalizar(e)
-               for c, e in encabezados.items()):
+        if meses.normalizar(_texto(_celda(hoja, r, 0))) == "periodo":
             return r
-        raise ValueError(f"encabezados inesperados en la fila {r}: {recibido}. "
-                         f"Esperados: {encabezados}")
     raise ValueError(f"no se encontró la fila 'Período' en las primeras {FILAS_ENCABEZADO} filas")
+
+
+def _ubicar_columnas(hoja, fila0: int, columnas: dict[int, str], encabezados: dict[int, str],
+                     avisos: list[str]) -> dict[int, str]:
+    """Columnas efectivas: la configurada si trae su encabezado; si no, la única que lo traiga.
+
+    El INDEC corre columnas de un mes a otro (oct-2026 'Saldo' pasó de col11 a col12; nov-2026
+    volvió a col11). Fijar el índice obliga a un fix por cada corrimiento; buscar por el texto
+    del encabezado sigue a la columna sin perder el control que importa: que lo leído como
+    'Importaciones' diga 'Importaciones'. Si el texto no aparece, o aparece en más de una
+    columna, se falla (ValueError) y la serie cae al respaldo.
+    """
+    textos = {c: meses.normalizar(_texto(_celda(hoja, fila0, c)))
+              for c in range(hoja.row_len(fila0))}
+    efectivas: dict[int, str] = {}
+    for col, serie in columnas.items():
+        esperado = meses.normalizar(encabezados[col])
+        if textos.get(col) == esperado:
+            nueva = col
+        else:
+            candidatas = [c for c, t in textos.items() if t == esperado]
+            if len(candidatas) != 1:
+                raise ValueError(f"encabezado {encabezados[col]!r}: esperado en col {col} (dice "
+                                 f"{textos.get(col, '')!r}), y aparece en {candidatas or 'ninguna'}. "
+                                 f"Fila {fila0}: {textos}")
+            nueva = candidatas[0]
+            avisos.append(f"columna {encabezados[col]!r} corrida: col {col} -> col {nueva}")
+        if nueva in efectivas:
+            raise ValueError(f"col {nueva} asignada a {efectivas[nueva]!r} y a {serie!r}")
+        efectivas[nueva] = serie
+    return efectivas
 
 
 def _validar_unidad(hoja, fila0: int, columnas, unidad: str) -> None:
     """Cada columna leída tiene que declarar `unidad` en alguna de las 3 filas bajo 'Período'."""
     esperada = meses.normalizar(unidad)
     for c in columnas:
-        vistas = [_texto(hoja.cell(r, c)) for r in range(fila0 + 1, min(fila0 + 4, hoja.nrows))]
+        vistas = [_texto(_celda(hoja, r, c)) for r in range(fila0 + 1, min(fila0 + 4, hoja.nrows))]
         if not any(meses.normalizar(v) == esperada for v in vistas):
             raise ValueError(f"columna {c}: no declara la unidad {unidad!r} "
                              f"(bajo el encabezado dice {vistas})")
@@ -167,21 +205,31 @@ def get_cuadro(url: str, columnas: dict[int, str], encabezados: dict[int, str],
     except xlrd.XLRDError as e:
         raise ValueError(f"{url}: xls ilegible ({e})") from e
 
-    fila0 = _fila_encabezado(hoja, encabezados)
+    try:
+        return _parse_cuadro(url, hoja, columnas, encabezados, unidad)
+    except IndexError as e:  # red de seguridad: cualquier lectura fuera de rango es formato nuevo
+        raise ValueError(f"{url}: celda fuera de rango ({e}); ¿cambió el formato?") from e
+
+
+def _parse_cuadro(url: str, hoja, columnas: dict[int, str], encabezados: dict[int, str],
+                  unidad: str | None,
+                  ) -> tuple[dict[str, list[tuple[dt.date, float, str]]], list[str]]:
+    descartes: list[str] = []
+    fila0 = _fila_encabezado(hoja)
+    columnas = _ubicar_columnas(hoja, fila0, columnas, encabezados, descartes)
     if unidad:
         _validar_unidad(hoja, fila0, columnas, unidad)
     series: dict[str, list[tuple[dt.date, float, str]]] = {s: [] for s in columnas.values()}
-    descartes: list[str] = []
     anio: int | None = None
     marcas_anio: set[str] = set()
     fechas: list[dt.date] = []
     for r in range(fila0 + 1, hoja.nrows):
-        txt_mes = _texto(hoja.cell(r, 1))
+        txt_mes = _texto(_celda(hoja, r, 1))
         if not txt_mes:
             # Filas vacías entre años, subencabezados de unidades y el pie ('Nota:', '*', 'e',
             # 'Fuente:' en col0). Ninguna trae mes, así que ninguna es dato.
             continue
-        txt_anio = _texto(hoja.cell(r, 0))
+        txt_anio = _texto(_celda(hoja, r, 0))
         if txt_anio:
             anio, marcas_anio = _parse_anio(txt_anio)
         if anio is None:
@@ -198,7 +246,7 @@ def get_cuadro(url: str, columnas: dict[int, str], encabezados: dict[int, str],
         marcas = marcas_anio | marcas_mes
         estado = "provisorio" if marcas else "definitivo"
         for col, serie in columnas.items():
-            valor = _valor(hoja.cell(r, col), f"fila {r} col {col} ({fecha:%Y-%m})")
+            valor = _valor(_celda(hoja, r, col), f"fila {r} col {col} ({fecha:%Y-%m})")
             if valor is not None:
                 series[serie].append((fecha, valor, estado))
 

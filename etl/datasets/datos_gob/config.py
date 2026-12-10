@@ -73,6 +73,10 @@ REAL_DESDE = {
 
 # serie -> (id en la API, nombre legible, unidad, organismo, deflactor)
 #
+# `id en la API` es None para las series que apis.datos.gob.ar no publica y salen sólo de otra
+# fuente (hoy los `ipim_*`, de SERIES_INDEC_API). Esas no tienen respaldo: si su fuente no las
+# cubre, la corrida lo registra como falla (ver run.py).
+#
 # `deflactor` marca las series expresadas en VALORES CORRIENTES, es decir las que mezclan
 # variación real con inflación, y dice con qué índice se las deflacta:
 #
@@ -103,6 +107,38 @@ SERIES_META = {
         "148.3_INIVELNAL_DICI_M_26",
         "IPC. Nivel general nacional",
         "índice dic-2016=100", "INDEC", None),
+    # IPIM (Índice de Precios Internos al por Mayor, SIPM del INDEC). Salen SOLO de la API REST
+    # del INDEC (ver SERIES_INDEC_API): no tienen id en apis.datos.gob.ar ni cuadro de respaldo,
+    # por eso el id va en None. Sin desest (índice de precios) y sin deflactor (es un deflactor).
+    # La API trae sólo la base dic-2015=100 (desde 2015-12): la historia base 1993=100 no está.
+    "ipim_nivel_general": (
+        None,
+        "IPIM. Nivel general",
+        "índice dic-2015=100", "INDEC", None),
+    "ipim_nacionales": (
+        None,
+        "IPIM. Productos nacionales",
+        "índice dic-2015=100", "INDEC", None),
+    "ipim_importados": (
+        None,
+        "IPIM. Productos importados",
+        "índice dic-2015=100", "INDEC", None),
+    "ipim_primarios": (
+        None,
+        "IPIM. Productos nacionales primarios",
+        "índice dic-2015=100", "INDEC", None),
+    "ipim_manuf_energia": (
+        None,
+        "IPIM. Productos nacionales, industria manufacturera y energía eléctrica",
+        "índice dic-2015=100", "INDEC", None),
+    "ipim_manufacturados": (
+        None,
+        "IPIM. Productos nacionales manufacturados",
+        "índice dic-2015=100", "INDEC", None),
+    "ipim_energia_electrica": (
+        None,
+        "IPIM. Energía eléctrica",
+        "índice dic-2015=100", "INDEC", None),
     "expo_total": (
         "74.3_IET_0_M_16",
         "Exportaciones totales",
@@ -166,7 +202,7 @@ SERIES_META = {
 # la vista `etl_datos_gob_salud`, una fila por serie, y de ahí `etl_control_salud` marca el
 # dataset entero como DATO_VIEJO si CUALQUIER serie se pasa.
 #
-# POR QUÉ POR SERIE Y NO UN UMBRAL DEL DATASET: son 15 series de organismos distintos, cada una
+# POR QUÉ POR SERIE Y NO UN UMBRAL DEL DATASET: son 22 series de organismos distintos, cada una
 # con su calendario. Un umbral sobre el max(date) del dataset es ciego por construcción: `smvm`
 # trae meses FUTUROS (el salario mínimo se fija por decreto con meses de anticipación, hoy hasta
 # 2027-04), así que ese max nunca envejece. Y aun sin eso, basta que publique la serie más
@@ -200,6 +236,16 @@ DIAS_MAX_DATO = {
     # mismo día según el IPCIndec de downloaders_viejos). 44 + 31 + margen. La API sola llegó a
     # 93 d sin septiembre: con el CSV caído, la frescura salta igual, que es lo buscado.
     "ipc_nacional":            90,
+    # IPIM: sólo API del INDEC (SIPM), sin respaldo. El INDEC lo publica a mitad del mes
+    # siguiente, como el IPC; la edad todavía NO se midió (se sumaron el 2026-11-13 con 2026-09
+    # como último mes). Mismo umbral que el IPC hasta tener dos o tres meses de incremental.
+    "ipim_nivel_general":      90,
+    "ipim_nacionales":         90,
+    "ipim_importados":         90,
+    "ipim_primarios":          90,
+    "ipim_manuf_energia":      90,
+    "ipim_manufacturados":     90,
+    "ipim_energia_electrica":  90,
     # Comercio exterior: planilla del INDEC primaria (ver SERIES_XLS). El ICA sale a mitad del mes
     # siguiente, 16:00; ago visto 18-sep (48 d) en la corrida de las 17:30, el mismo día. Justo
     # antes del ICA siguiente el último dato tiene ~80 d (ago contra el ~20-oct). 48 + 31 +
@@ -291,6 +337,27 @@ SERIES_INDEC_API = {
         "base": ("2016-12-01", 100.0),
     },
 }
+# IPIM (`sipm_precios_mayoristas`), una entrada por apertura: `get_cuadro` mapea UN campo a UNA
+# serie, y lo que distingue las aperturas es un filtro (`codigo_apertura`), no una columna.
+# Verificado el 2026-11-13: cada filtro deja 130 filas, una por mes, 2015-12..2026-09, y las 7
+# valen 100,0 exacto en 2015-12. `clasificador` varía entre aperturas ('SIPM 93' / 'CIIU3') y
+# `region` es siempre 'Total del país', así que no hace falta filtrarlos. El código '3' (Sector,
+# Productos importados) da los mismos valores que 'I': no se suma.
+#
+# La API sólo trae la base dic-2015=100. La serie larga base 1993=100 no está: no hay historia
+# anterior a 2015-12 por esta fuente.
+for _codigo, _serie in [("NG", "ipim_nivel_general"), ("N", "ipim_nacionales"),
+                        ("I", "ipim_importados"), ("1", "ipim_primarios"),
+                        ("2", "ipim_manuf_energia"), ("D", "ipim_manufacturados"),
+                        ("E", "ipim_energia_electrica")]:
+    SERIES_INDEC_API[_serie] = {
+        "endpoint": "sipm_precios_mayoristas",
+        "filtros": {"indicador": "IPIM", "tipo_de_indicador": "Indice",
+                    "codigo_apertura": _codigo},
+        "columnas": {"valor": _serie},
+        "base": ("2015-12-01", 100.0),
+    }
+del _codigo, _serie
 for _c in SERIES_INDEC_API.values():
     _c.setdefault("base_url", INDEC_API_BASE)
     # Misma forma que `source_indec_api.url_consulta`; se arma acá para no importar el módulo de
@@ -419,7 +486,8 @@ CSV_POR_SERIE = {serie: nombre
 SERIES_XLS = {
     "balanza_comercial": {
         "url": "https://www.indec.gob.ar/ftp/cuadros/economia/balanmensual.xls",
-        # oct-2026: el INDEC insertó una columna vacía antes de 'Saldo' (de col11 pasó a col12).
+        # El INDEC corre 'Saldo' entre col11 y col12 (oct-2026 a 12, nov-2026 de vuelta a 11). El
+        # índice es sólo la primera opción: source_xls sigue la columna por su encabezado.
         "columnas": {2: "expo_total", 7: "impo_total", 12: "saldo_total"},
         "encabezados": {2: "Exportaciones", 7: "Importaciones", 12: "Saldo"},
         # Se valida contra el subencabezado de cada columna: si el INDEC cambiara de escala sin
@@ -470,7 +538,7 @@ PDF_POR_SERIE = {serie: nombre
                  for serie in cuadro["columnas"].values()}
 
 # serie -> `fuente`s que van por delante de la API de datos.gob.ar (API del INDEC, CSV, XLS o
-# PDF). Es un CONJUNTO porque `ipc_nacional` tiene dos (API del INDEC y su CSV de respaldo). Lo
+# PDF). Para las series sin id en esa API (`ipim_*`) es la ÚNICA fuente. Es un CONJUNTO porque `ipc_nacional` tiene dos (API del INDEC y su CSV de respaldo). Lo
 # usa run.py para no pisar con la API de datos.gob.ar lo que ya escribió una fuente primaria.
 CUADRO_POR_SERIE: dict[str, frozenset[str]] = {}
 for _serie, _url in [
@@ -480,6 +548,11 @@ for _serie, _url in [
         *((s, SERIES_PDF[n]["url"]) for s, n in PDF_POR_SERIE.items())]:
     CUADRO_POR_SERIE[_serie] = CUADRO_POR_SERIE.get(_serie, frozenset()) | {_url}
 del _serie, _url
+
+# Series con UNA sola fuente: sin id en datos.gob.ar y sin un segundo cuadro detrás (hoy, las
+# `ipim_*`). Si esa fuente no las cubre, nadie las cubre; run.py lo trata como falla.
+SIN_RESPALDO = frozenset(s for s, fuentes in CUADRO_POR_SERIE.items()
+                         if len(fuentes) == 1 and SERIES_META[s][0] is None)
 
 # Deflactores válidos. Ningún código de acá los interpreta: viajan tal cual a la columna
 # `deflactor` de la dimensión, y la vista los usa para filtrar `public.deflactores`. Este set
@@ -495,4 +568,4 @@ DEFLACTORES = {"ipc_largo", "uscpi_mensual"}
 SERIES = list(SERIES_META)
 
 # id de la API -> serie, para resolver la respuesta.
-POR_ID = {meta[0]: serie for serie, meta in SERIES_META.items()}
+POR_ID = {meta[0]: serie for serie, meta in SERIES_META.items() if meta[0] is not None}

@@ -147,6 +147,15 @@ tabla larga que se filtra por query string (`campo=eq.valor`, `order=`, `limit`/
 Sumar otra serie de esta API es una entrada más en `SERIES_INDEC_API` (endpoint, filtros que
 dejen una fila por mes, campo a guardar), sin código.
 
+**IPIM (2026-11-13).** Las 7 `ipim_*` salen del endpoint `sipm_precios_mayoristas` con
+`indicador=eq.IPIM&tipo_de_indicador=eq.Indice&codigo_apertura=eq.<código>` (NG, N, I, 1, 2, D,
+E): cada filtro deja 130 filas, una por mes, 2015-12..2026-09, con 2015-12 = 100 exacto. El
+endpoint también trae IPIB e IPP (`indicador`) y las variaciones (`v_m`, `v_ia`, `v_acum`,
+`incidencia`); no se guardan. El código `3` (Sector, importados) repite `I` y no se suma. La API
+sólo publica la base **dic-2015=100**: la historia base 1993=100 no está. A diferencia de
+`ipc_nacional`, estas series **no tienen respaldo** (no hay id en datos.gob.ar ni CSV detrás):
+`id_api` queda en NULL en la dimensión, y sin token o con la API caída la corrida marca falla.
+
 ## 5. Trampas verificadas
 
 Cinco cosas que aparecieron al probarla y que hay que tener en cuenta al implementar:

@@ -760,7 +760,7 @@ order by date_informe desc limit 5;
 | `escrituras_caba` | `compraventa`, `monto`, `hipotecas`, `monto_medio`, `monto_medio_usd` | `compraventa` |
 | `icc` | `nacional`, `capital`, `gba`, `interior`, `situacion_personal`, `situacion_macro`, `bienes_durables` | *(ninguna)* |
 | `icg` | `icg` + 16 aperturas: `icg_{eval_gob,benef_gob,adm_gp,cor_gob,resol_prob}` (componentes), `icg_zona_{caba,bsas,interior}`, `icg_sexo_{femenino,masculino}`, `icg_edad_{18_29,30_49,50_mas}`, `icg_edu_{primario,secundario,terciario_univ}` | *(ninguna)* |
-| `datos_gob` | las 15: `isac`, `ipi_manufacturero`, `ipc_nacional`, `expo_total`, `impo_total`, `saldo_total`, `ventas_supermercados`, `ventas_centros_compras`, `ripte`, `smvm`, `indice_salarios_total`, `indice_salarios_registrado`, `indice_salarios_priv_registrado`, `indice_salarios_publico`, `indice_salarios_priv_no_registrado` | `ventas_supermercados`, `ventas_centros_compras`, `expo_total`, `impo_total` *(las 4 sobre la serie real)* + `isac`, `ipi_manufacturero` *(oficiales de INDEC, no X-13)*. `saldo_total` no: se deriva como expo − impo desest |
+| `datos_gob` | las 22: `isac`, `ipi_manufacturero`, `ipc_nacional`, `ipim_nivel_general`, `ipim_nacionales`, `ipim_importados`, `ipim_primarios`, `ipim_manuf_energia`, `ipim_manufacturados`, `ipim_energia_electrica`, `expo_total`, `impo_total`, `saldo_total`, `ventas_supermercados`, `ventas_centros_compras`, `ripte`, `smvm`, `indice_salarios_total`, `indice_salarios_registrado`, `indice_salarios_priv_registrado`, `indice_salarios_publico`, `indice_salarios_priv_no_registrado` | `ventas_supermercados`, `ventas_centros_compras`, `expo_total`, `impo_total` *(las 4 sobre la serie real)* + `isac`, `ipi_manufacturero` *(oficiales de INDEC, no X-13)*. `saldo_total` no: se deriva como expo − impo desest |
 | `comex` | las 18: `expo_{valor,precio,cantidad}_{general,primarios,moa,moi,combustibles}` + `impo_{valor,precio,cantidad}_general` | las 6 de cantidad: `expo_cantidad_{general,primarios,moa,moi,combustibles}`, `impo_cantidad_general` |
 
 > Las series que **no** están en `_desest` (p.ej. `lino`/`algodon`/`cartamo`/`canola` de granos, o
@@ -870,7 +870,7 @@ traer el dato (o parte de él).
 En 25 de los 27 datasets, `estado_dato` compara `ultimo_dato` —el `max(date)` del dataset— contra
 un único `dias_max_dato`. Alcanza porque sus series comparten fuente y calendario.
 
-**`datos_gob` no** (y `embi` tampoco, por el mismo motivo: ver más abajo): son 15 series de organismos distintos, cada una con su calendario, y el
+**`datos_gob` no** (y `embi` tampoco, por el mismo motivo: ver más abajo): son 22 series de organismos distintos, cada una con su calendario, y el
 `max(date)` del dataset es ciego por construcción. `smvm` trae meses **futuros** (el salario
 mínimo se fija por decreto con meses de anticipación; hoy llega a 2027-04), así que ese máximo no
 envejece nunca; y aunque no estuviera, avanza en cuanto publica la serie más rápida, así que una
@@ -932,7 +932,7 @@ from etl_datos_gob_salud
 where estado_dato <> 'ok'
 order by dias_de_exceso desc nulls first;
 
--- Panel completo de datos_gob, las 15 series con su margen hasta la alarma.
+-- Panel completo de datos_gob, las 22 series con su margen hasta la alarma.
 select serie, ultimo_dato, dias, dias_max_dato,
        dias_max_dato - dias as dias_hasta_alarma,
        estado_dato
@@ -1105,7 +1105,7 @@ nunca las tablas `etl_icc` / `etl_icg`: son append-only y guardan un snapshot po
 
 ## `datos_gob` (API oficial del Estado) — cómo consumirlo
 
-15 series de organismos públicos (INDEC y Secretaría de Trabajo). Es el único dataset mensual con
+22 series de organismos públicos (INDEC y Secretaría de Trabajo). Es el único dataset mensual con
 **star-schema**, porque sus series **no comparten unidad**: conviven índices, dólares y pesos. La
 vista trae el nombre y la unidad ya unidos.
 
@@ -1167,11 +1167,11 @@ vista trae el nombre y la unidad ya unidos.
 > group by 1, 2 order by 1, 2;
 > ```
 
-> **Ojo con este dataset en particular al monitorear.** Son 15 series de organismos distintos,
+> **Ojo con este dataset en particular al monitorear.** Son 22 series de organismos distintos,
 > cada una con su calendario, así que el control del dato es **por serie**, no por dataset: la
 > vista `etl_datos_gob_salud` trae una fila por serie con su `ultimo_dato`, su edad (`dias`), su
 > umbral (`dias_max_dato`) y su `estado_dato`. La fila de `datos_gob` en `etl_control_salud` pasa
-> a `DATO_VIEJO` si **cualquiera** de las 15 se pasa, y la columna `series_no_ok` las nombra.
+> a `DATO_VIEJO` si **cualquiera** de las 22 se pasa, y la columna `series_no_ok` las nombra.
 >
 > ```sql
 > select serie, ultimo_dato, dias, dias_max_dato, estado_dato
@@ -1217,13 +1217,20 @@ where serie = 'ventas_supermercados' order by date;
 Cada una tiene además su vista suelta: `etl_datos_gob_actual` (nominal),
 `etl_datos_gob_real`, `etl_datos_gob_desest`.
 
-### Las 15 series
+### Las 22 series
 
 | `serie` | Unidad | Desde | ¿real? | ¿desest? |
 |---|---|---|---|---|
 | `isac` | índice 2004=100 | 2012-01 | — | **sí** *(oficial INDEC)* |
 | `ipi_manufacturero` | índice 2004=100 | 2016-01 | — | **sí** *(oficial INDEC)* |
 | `ipc_nacional` | índice dic-2016=100 | 2016-12 | — | — |
+| `ipim_nivel_general` | índice dic-2015=100 | 2015-12 | — | — |
+| `ipim_nacionales` | índice dic-2015=100 | 2015-12 | — | — |
+| `ipim_importados` | índice dic-2015=100 | 2015-12 | — | — |
+| `ipim_primarios` | índice dic-2015=100 | 2015-12 | — | — |
+| `ipim_manuf_energia` | índice dic-2015=100 | 2015-12 | — | — |
+| `ipim_manufacturados` | índice dic-2015=100 | 2015-12 | — | — |
+| `ipim_energia_electrica` | índice dic-2015=100 | 2015-12 | — | — |
 | `expo_total` | USD millones | 1990-01 | sí *(CPI EEUU)* | **sí** |
 | `impo_total` | USD millones | 1990-01 | sí *(CPI EEUU)* | **sí** |
 | `saldo_total` | USD millones | 1990-01 | sí *(CPI EEUU)* | — *(derivable: ver abajo)* |

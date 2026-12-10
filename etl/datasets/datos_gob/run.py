@@ -4,7 +4,8 @@ TRES fuentes, con prioridad explícita:
 
   1. Cuadros del organismo — PRIMARIA para las series que listan esas configs. Publican antes
      que la API, y en comercio exterior además traen la versión revisada que la API no tiene.
-       - API REST del INDEC (`source_indec_api.py`, `config.SERIES_INDEC_API`): ipc_nacional.
+       - API REST del INDEC (`source_indec_api.py`, `config.SERIES_INDEC_API`): ipc_nacional y
+         las 7 `ipim_*`. Las `ipim_*` no tienen respaldo (ni CSV ni id en datos.gob.ar).
          Necesita `INDEC_API_TOKEN`; sin él se saltea (aviso, no falla). Va ANTES que el CSV:
          si la API del INDEC cubrió la serie, el CSV sólo suma los meses posteriores al último
          de la API (`despues_de` en `_cargar_cuadros`, con aviso); si no la cubrió, el CSV la
@@ -257,11 +258,13 @@ def _cargar_cuadros(conn, rep, series, cuadros: dict, leer, tipo: str, *, con_hi
 
 def cargar_indec_api(conn, rep, series, *, con_historia=frozenset(), desde=None,
                      force=False, ultimos=None) -> set[str]:
-    """API REST del INDEC (`config.SERIES_INDEC_API`): hoy, ipc_nacional.
+    """API REST del INDEC (`config.SERIES_INDEC_API`): hoy, ipc_nacional y las `ipim_*`.
 
     Sin `INDEC_API_TOKEN` en el entorno se saltea con un aviso y NO es falla: la serie sale del
     CSV, como antes de que existiera esta fuente. Con token, cualquier error (HTTP, forma de la
     respuesta, base) sí es falla de la corrida, igual que un cuadro caído, y la serie cae al CSV.
+    Las series sin respaldo (`ipim_*`) no caen a ningún lado: `main` las registra como falla
+    también sin token, porque esa corrida no las trae de ninguna fuente.
     Un token mal formado (espacios o caracteres de control en el medio) también es falla.
 
     Los errores de esta fuente NUNCA se interpolan crudos: pasan por
@@ -273,17 +276,24 @@ def cargar_indec_api(conn, rep, series, *, con_historia=frozenset(), desde=None,
     try:
         tok = source_indec_api.token()
     except ValueError as e:   # el mensaje no trae el valor del token
-        rep.error(f"api INDEC: {e}; caen al CSV del INDEC: {', '.join(pedidas)}")
+        rep.error(f"api INDEC: {e}; caen a su respaldo, si tienen: {', '.join(pedidas)}")
         return set()
     if not tok:
         rep.info(f"api INDEC: sin {source_indec_api.ENV_TOKEN} en el entorno, se saltea; "
-                 f"caen al CSV del INDEC: {', '.join(pedidas)}")
+                 f"caen a su respaldo, si tienen: {', '.join(pedidas)}")
+        # Las que no tienen respaldo (`ipim_*`: ni cuadro detrás ni id en datos.gob.ar) se quedan
+        # sin cargar. Para ellas la falta del token SÍ es falla: si no, la corrida sale verde y
+        # la serie envejece hasta que salta la frescura, que es lo que pasó con ripte.
+        for serie in pedidas:
+            if serie in config.SIN_RESPALDO:
+                rep.note(serie, f"sin {source_indec_api.ENV_TOKEN}: la API del INDEC es su única "
+                                f"fuente", status="saltado", failure=True)
         return set()
     return _cargar_cuadros(conn, rep, series, config.SERIES_INDEC_API,
                            source_indec_api.get_cuadro, "api INDEC", con_historia=con_historia,
                            desde=desde, force=force, ultimos=ultimos,
                            describir_error=source_indec_api.describir_error,
-                           respaldo="al CSV del INDEC de respaldo")
+                           respaldo="a su respaldo, si tienen")
 
 
 def cargar_csv(conn, rep, series, *, con_historia=frozenset(), desde=None,
@@ -521,11 +531,16 @@ def main(argv=None) -> None:
         for serie in series:
             if serie in cubiertas:
                 continue
+            serie_id = config.SERIES_META[serie][0]
+            if serie_id is None:
+                # Serie sin id en datos.gob.ar (las `ipim_*`): no hay respaldo que pedir. Su única
+                # fuente ya dejó registrado por qué no la cubrió (sin token, API caída, vacía o
+                # `--desde` que filtró todo); ver `cargar_indec_api`.
+                continue
             if serie in config.CUADRO_POR_SERIE:
                 # "no la cubrió", no "no existe el cuadro": se llega acá por tres caminos —el
                 # cuadro se cayó, la columna vino vacía, o `--desde` filtró todas sus filas—.
                 rep.info(f"{serie}: el cuadro del INDEC no la cubrió, se usa la API de respaldo")
-            serie_id = config.SERIES_META[serie][0]
             try:
                 filas, descartes = source.get_serie(serie_id)
             except Exception as e:

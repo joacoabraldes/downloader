@@ -1,8 +1,9 @@
 """Fuente: API REST del INDEC (`api.indec.gob.ar/v1`).
 
-Primaria de las series que lista `config.SERIES_INDEC_API` (hoy sólo `ipc_nacional`, desde el
-2026-11-02). Detrás quedan, en ese orden, el CSV del INDEC (`source_csv.py`) y la API de series de
-tiempo de datos.gob.ar (`source.py`). Por qué, con la comparación contra lo guardado, en config.py.
+Primaria de las series que lista `config.SERIES_INDEC_API`: `ipc_nacional` desde el 2026-11-02 y
+las 7 `ipim_*` (endpoint `sipm_precios_mayoristas`) desde el 2026-11-13. Detrás de `ipc_nacional`
+quedan, en ese orden, el CSV del INDEC (`source_csv.py`) y la API de series de tiempo de
+datos.gob.ar (`source.py`); las `ipim_*` no tienen respaldo. Por qué, con la comparación contra lo guardado, en config.py.
 
 Qué es: un PostgREST. Cada endpoint es una tabla larga (una fila por clasificador, código, región,
 mes y tipo de indicador) y se filtra por query string con la sintaxis de PostgREST:

@@ -96,6 +96,8 @@ def url_serie(serie_id: str) -> str:
 if __name__ == "__main__":  # smoke test
     from . import config
     for nombre, meta in config.SERIES_META.items():
+        if meta[0] is None:   # sin id en esta API (las `ipim_*`): salen de la API del INDEC
+            continue
         filas, desc = get_serie(meta[0])
         rango = f"{filas[0][0]}..{filas[-1][0]}" if filas else "(vacia)"
         print(f"{nombre:24} {len(filas):>4} datapoints  {rango}  descartes={len(desc)}")

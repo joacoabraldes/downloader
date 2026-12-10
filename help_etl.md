@@ -29,7 +29,7 @@ select * from etl_control_salud where estado <> 'ok';
 select dataset, ultimo_dato, dias_dato, dias_max_dato, series_no_ok
 from etl_control_salud where estado_dato <> 'ok';
 
--- Si la fila anterior es datos_gob: cuál de sus 15 series se atrasó, y por cuánto.
+-- Si la fila anterior es datos_gob: cuál de sus 22 series se atrasó, y por cuánto.
 select serie, ultimo_dato, dias, dias_max_dato, estado_dato
 from etl_datos_gob_salud where estado_dato <> 'ok';
 ```
@@ -57,7 +57,7 @@ y la fuente falló; en el segundo el proceso directamente no se ejecutó.
 | `SIN_DATO` | El dataset no tiene ninguna fila cargada. | Dataset nuevo sin backfill, o la carga nunca escribió. |
 
 En `datos_gob` la frescura se mide **por serie** (ver [más abajo](#datos_gob-umbral-por-serie)):
-`DATO_VIEJO` significa que **alguna** de sus 15 series superó su propio umbral, y la columna
+`DATO_VIEJO` significa que **alguna** de sus 22 series superó su propio umbral, y la columna
 `series_no_ok` dice cuáles.
 
 `DATO_VIEJO` **no implica** que haya algo que arreglar. Lo más común es que el organismo se haya
@@ -251,6 +251,7 @@ observaciones por serie:
 | Serie | Edad del label observada | `dias_max_dato` |
 |---|---|---|
 | `ipc_nacional` | 42-44 días (jul visto 14-ago, ago visto 12-sep) | 90 |
+| las 7 `ipim_*` | sin medir (sumadas el 2026-11-13 con 2026-09); el INDEC las publica a mitad del mes siguiente, como el IPC | 90 |
 | `smvm` | 12 días; ago llegó a ~43 sin reemplazo (trae meses futuros) | 90 |
 | `isac`, `ipi_manufacturero` | 70 días (jul visto 09-sep) | 115 |
 | `expo_total`, `impo_total`, `saldo_total` | 48 días (ago visto 18-sep, el día del ICA, desde la planilla del INDEC) | 100 |

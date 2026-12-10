@@ -25,7 +25,7 @@ Census X-13** reutilizable. La base es un **Postgres** (en el servidor: `10.0.16
 | `escrituras_caba` | `etl_escrituras_caba` | — (los informes traen 2016-02→) | **API REST de WordPress** del Colegio de Escribanos |
 | `icc` | `etl_icc` | — (la planilla trae 1998→) | **.xls UTDT** (link resuelto por scrape) |
 | `icg` | `etl_icg` | — (la planilla y el .dta traen 2001→) | **.xls UTDT** (`icg`) + **microdatos .dta** (aperturas); links resueltos por scrape |
-| `datos_gob` | `etl_datos_gob` | — (la API trae 1965→) | **API oficial** `apis.datos.gob.ar/series` + **API REST INDEC** (`ipc_nacional`, token) + **.csv/.xls INDEC** y **PDF Trabajo** (URLs fijas) |
+| `datos_gob` | `etl_datos_gob` | — (la API trae 1965→) | **API oficial** `apis.datos.gob.ar/series` + **API REST INDEC** (`ipc_nacional` y 7 `ipim_*`, token) + **.csv/.xls INDEC** y **PDF Trabajo** (URLs fijas) |
 | `comex` | `etl_comex` | — (las planillas traen 2004→) | **2 .xls INDEC** (URLs fijas, `xlrd`) |
 | `irfcl` | `etl_irfcl` + dimensión `etl_irfcl_series` | FMI IRFCL 2006-07→2007-11 (`--all`) | **PDF BCRA** planilla IRFCL `tempMMAA.pdf` (2007-12→, pdfplumber); respaldo: **API IRFCL del FMI** (SDMX) |
 
@@ -122,7 +122,7 @@ dataset:
   desde los microdatos coincida con la planilla: da igual en 289 de 299 meses (±0,005); los 10
   restantes son diferencias históricas de la fuente y sólo se informan. Una falla del .dta no
   frena la carga de `icg`.
-- **datos_gob**: 15 series de organismos públicos, por **cinco fuentes con prioridad explícita**.
+- **datos_gob**: 22 series de organismos públicos, por **cinco fuentes con prioridad explícita**.
   De la **API oficial de Series de Tiempo del Estado** (`apis.datos.gob.ar/series`) salen 5:
   `isac` (construcción), `ipi_manufacturero`, `ventas_supermercados`, `ventas_centros_compras` y
   `smvm`. Las otras 10 salen de **cuadros del organismo**, y para ellas la API es el **respaldo**
@@ -139,6 +139,14 @@ dataset:
   - `ripte`, del **PDF de la Secretaría de Trabajo** con la serie completa desde 1994-07, que se
     descubre en cada corrida desde `argentina.gob.ar/trabajo/seguridadsocial/ripte`: la API vació
     la serie en oct-2026;
+  - **IPIM** (precios mayoristas, SIPM), 7 aperturas —`ipim_nivel_general`, `ipim_nacionales`,
+    `ipim_importados`, `ipim_primarios`, `ipim_manuf_energia`, `ipim_manufacturados` y
+    `ipim_energia_electrica`—, **sólo** de la **API REST del INDEC**
+    (`api.indec.gob.ar/v1/sipm_precios_mayoristas`, `indicador=IPIM`, tipo `Indice`, una consulta
+    por `codigo_apertura`), base dic-2015=100 desde 2015-12. **Sin respaldo**: apis.datos.gob.ar
+    no las tiene, así que sin `INDEC_API_TOKEN` o con la API caída la corrida marca falla. La API
+    sólo trae la base dic-2015; la serie larga base 1993=100 no está. Sin desest ni versión real
+    (son índices de precios);
   - **comercio exterior en USD** —`expo_total`, `impo_total` y `saldo_total` (la columna Saldo
     del cuadro, no una resta nuestra)—, de la **planilla XLS** del ICA
     (`indec.gob.ar/ftp/cuadros/economia/balanmensual.xls`), desde 1990-01: trae el mes el mismo

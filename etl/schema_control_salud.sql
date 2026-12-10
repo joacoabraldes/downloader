@@ -123,7 +123,7 @@ with esperado(dataset, horas_max, dias_max_dato) as (values
                                      --   jul); si en oct-2026 no disparo falsos, dejarlo asi.
     ('icg',             580,  70),   -- cron 22-31 -> hueco max ~22 dias (del 31 al 22) + finde
                                      --   dato: idem icc, ICG sale un lunes entre el 22 y el 28.
-    ('datos_gob',        80, null),  -- cron diario 15:45 y 17:30: son 15 series de organismos
+    ('datos_gob',        80, null),  -- cron diario 15:45 y 17:30: son 22 series de organismos
                                      --   distintos, cada una con su propio calendario. Hueco max
                                      --   viernes a lunes ~72 h.
                                      --   dato: SIN umbral de dataset, a proposito. Se controla POR

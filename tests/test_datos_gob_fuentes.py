@@ -1,6 +1,7 @@
 """Tests offline de las fuentes de `datos_gob` sumadas el 2026-11-02. Sin red y sin base.
 
-  - API REST del INDEC (`api.indec.gob.ar/v1`), primaria de `ipc_nacional`.
+  - API REST del INDEC (`api.indec.gob.ar/v1`), primaria de `ipc_nacional` y única fuente de las
+    `ipim_*` (sumadas el 2026-11-13).
   - CSV largo del INDEC (`serie_ipc_divisiones.csv`), respaldo de la anterior.
   - PDF de la Secretaría de Trabajo, primaria de `ripte`.
   - Fuente vacía: si una serie que ya tiene historia vuelve sin datos, es falla, no `no_publicado`.
@@ -489,6 +490,99 @@ class IndecApiPrioridadTest(unittest.TestCase):
         escritas, _, _ = self._main({"INDEC_API_TOKEN": "t"}, fetch=[_http_error(503)],
                                     vigente=vigente)
         self.assertEqual([d for d, _ in escritas], [D(2026, 9, 1)])
+
+
+def _fila_ipim(periodo: str, valor, codigo: str = "NG") -> dict:
+    """Fila de `/v1/sipm_precios_mayoristas` con la forma real (2026-11-13)."""
+    return {"operativo": "SIPM", "indicador": "IPIM", "clasificador": "SIPM 93",
+            "nivel": "Nivel general", "codigo_apertura": codigo, "descripcion": "Nivel general",
+            "periodo": periodo, "anio": int(periodo[:4]), "mes": int(periodo[4:]),
+            "tipo_de_indicador": "Indice",
+            "tipo_de_indicador_descripcion": "Nivel del período, base 1993, dic-15=100",
+            "region": "Total del país", "valor": valor}
+
+
+class IpimTest(unittest.TestCase):
+    """IPIM: sólo API del INDEC, una entrada por apertura y sin respaldo."""
+
+    SLUGS = {"NG": "ipim_nivel_general", "N": "ipim_nacionales", "I": "ipim_importados",
+             "1": "ipim_primarios", "2": "ipim_manuf_energia", "D": "ipim_manufacturados",
+             "E": "ipim_energia_electrica"}
+
+    def setUp(self):
+        report.reset_failures()
+        self.addCleanup(report.reset_failures)
+        p = mock.patch.object(source_indec_api, "MIN_FILAS", 1)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_config_por_apertura(self):
+        for codigo, serie in self.SLUGS.items():
+            with self.subTest(serie=serie):
+                c = config.SERIES_INDEC_API[serie]
+                self.assertEqual(c["columnas"], {"valor": serie})
+                self.assertEqual(c["base"], ("2015-12-01", 100.0))
+                self.assertEqual(c["url"], "https://api.indec.gob.ar/v1/sipm_precios_mayoristas?"
+                                           "indicador=eq.IPIM&tipo_de_indicador=eq.Indice&"
+                                           f"codigo_apertura=eq.{codigo}")
+                self.assertIsNone(config.SERIES_META[serie][0])   # sin id en datos.gob.ar
+                self.assertIsNone(config.SERIES_META[serie][4])   # no se deflacta
+                self.assertIn(serie, config.SIN_RESPALDO)
+        self.assertNotIn(None, config.POR_ID)
+        self.assertNotIn("ipc_nacional", config.SIN_RESPALDO)
+
+    def test_get_cuadro_valida_base_dic_2015(self):
+        filas = [_fila_ipim("201512", 100.0), _fila_ipim("202609", 17104.0233)]
+        with mock.patch.dict("os.environ", {"INDEC_API_TOKEN": "t"}), \
+             mock.patch.object(source_indec_api.http, "fetch",
+                               return_value=_resp_api(filas, "0-1/2")) as fetch:
+            series, _ = source_indec_api.get_cuadro(config.SERIES_INDEC_API["ipim_nivel_general"])
+        self.assertEqual(series, {"ipim_nivel_general": [(D(2015, 12, 1), 100.0),
+                                                         (D(2026, 9, 1), 17104.0233)]})
+        self.assertIn("codigo_apertura=eq.NG", fetch.call_args.args[0])
+        filas[0]["valor"] = 105.0
+        with mock.patch.dict("os.environ", {"INDEC_API_TOKEN": "t"}), \
+             mock.patch.object(source_indec_api.http, "fetch",
+                               return_value=_resp_api(filas, "0-1/2")), \
+             self.assertRaisesRegex(ValueError, "cambió la base"):
+            source_indec_api.get_cuadro(config.SERIES_INDEC_API["ipim_nivel_general"])
+
+    def _main(self, env: dict, fetch):
+        with mock.patch.dict("os.environ", env), \
+             mock.patch.object(run.db, "get_conn"), \
+             mock.patch.object(run, "sincronizar_dimension"), \
+             mock.patch.object(run, "_series_con_historia", return_value=set()), \
+             mock.patch.object(run, "_actual_por_mes", return_value={}), \
+             mock.patch.object(run.desest_params, "jobs_for", return_value=[]), \
+             mock.patch.object(source_indec_api.http, "fetch", side_effect=fetch), \
+             mock.patch.object(run.source, "get_serie",
+                               side_effect=AssertionError("no debía llegar a datos.gob.ar")), \
+             mock.patch.object(run.db, "insert_if_changed", return_value="nuevo") as ins, \
+             contextlib.redirect_stdout(io.StringIO()):
+            if "INDEC_API_TOKEN" not in env:
+                os.environ.pop("INDEC_API_TOKEN", None)
+            run.main(["--serie", "ipim_importados", "--no-desest"])
+        return ins
+
+    def test_carga_desde_la_api_del_indec(self):
+        filas = [_fila_ipim("201512", 100.0, "I"), _fila_ipim("202609", 14684.6507, "I")]
+        ins = self._main({"INDEC_API_TOKEN": "t"}, [_resp_api(filas, "0-1/2")])
+        self.assertEqual([c.kwargs["key_vals"] for c in ins.call_args_list],
+                         [["ipim_importados", D(2015, 12, 1)], ["ipim_importados", D(2026, 9, 1)]])
+        self.assertEqual({c.kwargs["fuente"] for c in ins.call_args_list},
+                         {config.SERIES_INDEC_API["ipim_importados"]["url"]})
+        self.assertEqual(report.failures(), [])
+
+    def test_sin_token_es_falla_y_no_cae_a_datos_gob(self):
+        ins = self._main({}, AssertionError("no debía llamar"))
+        ins.assert_not_called()
+        self.assertEqual(len(report.failures()), 1)
+        self.assertIn("ipim_importados", report.failures()[0])
+
+    def test_api_caida_es_falla_y_no_cae_a_datos_gob(self):
+        ins = self._main({"INDEC_API_TOKEN": "t"}, [_http_error(503)])
+        ins.assert_not_called()
+        self.assertTrue(any("ipim_importados" in f for f in report.failures()))
 
 
 if __name__ == "__main__":

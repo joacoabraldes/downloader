@@ -3,7 +3,8 @@
 -- CINCO fuentes con prioridad explícita, no una: la API oficial del Estado
 -- (apis.datos.gob.ar/series) para 5 series, y fuentes del organismo que publican antes y para
 -- cuyas series la API quedó de respaldo: la API REST del INDEC (con token) para ipc_nacional, con
--- el CSV del INDEC detrás; CSV del INDEC para las 5 del índice de salarios, una planilla XLS del
+-- el CSV del INDEC detrás, y para las 7 `ipim_*` (IPIM, sin respaldo: la API de datos.gob.ar no
+-- las tiene); CSV del INDEC para las 5 del índice de salarios, una planilla XLS del
 -- INDEC para expo_total, impo_total y saldo_total, y el PDF de la Secretaría de Trabajo para
 -- ripte. La columna `fuente` dice por cuál entró cada fila. El detalle y la medición que motivó
 -- la prioridad: `SERIES_INDEC_API`, `SERIES_CSV`, `SERIES_XLS` y `SERIES_PDF` en config.py. Evaluación completa de la API: docs/datos_gob_ar.md
@@ -70,7 +71,8 @@ create unique index if not exists etl_datos_gob_desest_uq
 -- copia de la misma verdad, condenada a desincronizarse.
 create table if not exists etl_datos_gob_series (
   serie       text primary key,           -- slug propio ('isac', 'ipc_nacional', ...)
-  id_api      text not null,              -- id en apis.datos.gob.ar ('33.2_ISAC_NIVELRAL_0_M_18_63')
+  id_api      text,                       -- id en apis.datos.gob.ar ('33.2_ISAC_NIVELRAL_0_M_18_63');
+                                          -- NULL si no está ahí (las `ipim_*`, sólo API del INDEC)
   nombre      text not null,
   unidad      text,
   organismo   text,
@@ -92,6 +94,8 @@ create table if not exists etl_datos_gob_series (
 alter table etl_datos_gob_series add column if not exists deflactable boolean not null default false;
 alter table etl_datos_gob_series add column if not exists real_desde date;
 alter table etl_datos_gob_series add column if not exists deflactor text;
+-- 2026-11-13: las `ipim_*` no tienen id en apis.datos.gob.ar (salen sólo de la API del INDEC).
+alter table etl_datos_gob_series alter column id_api drop not null;
 -- Edad máxima legítima del último dato de la serie, en días. La lee `etl_datos_gob_salud`.
 -- Fuente de verdad: DIAS_MAX_DATO en config.py, donde está la medición detrás de cada valor.
 alter table etl_datos_gob_series add column if not exists dias_max_dato int;
