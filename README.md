@@ -125,8 +125,9 @@ dataset:
 - **datos_gob**: 22 series de organismos públicos, por **cinco fuentes con prioridad explícita**.
   De la **API oficial de Series de Tiempo del Estado** (`apis.datos.gob.ar/series`) salen 5:
   `isac` (construcción), `ipi_manufacturero`, `ventas_supermercados`, `ventas_centros_compras` y
-  `smvm`. Las otras 10 salen de **cuadros del organismo**, y para ellas la API es el **respaldo**
-  (entra sólo si el cuadro no estuvo, y no pisa lo que el cuadro ya escribió):
+  `smvm`. Las otras 17 salen de **cuadros del organismo**. Para 10 de ellas la API es el
+  **respaldo** (entra sólo si el cuadro no estuvo, y no pisa lo que el cuadro ya escribió); las 7
+  del IPIM no tienen respaldo:
   - las 5 aperturas del **índice de salarios** (`total`, `registrado`, `priv_registrado`,
     `publico`, `priv_no_registrado`), de un **CSV**
     (`indec.gob.ar/ftp/cuadros/sociedad/indice_salarios.csv`): la API va ~2 meses atrás, con

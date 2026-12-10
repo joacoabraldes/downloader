@@ -109,11 +109,13 @@ Cada ETL corre en la ventana del mes en que su fuente publica, no todos los día
 Es decir: que `cemento` lleve 20 días sin correr es normal, porque su ventana es del 1 al 10.
 Que `demanda_energia` lleve cinco días sin correr no lo es.
 
-**Por qué los "diarios" tienen 80 h y no 26.** La VM del servidor está apagada de 22:00 a 04:45 y
-todo el fin de semana (viernes 22:00 a lunes 04:45), así que un cron diario en la práctica corre
-de lunes a viernes. Entre la corrida del viernes y la del lunes pasan ~72 h sin que nada esté
-roto: con un umbral de 26 h, `demanda_energia` daba un `SIN_CORRER` falso todos los lunes a la
-mañana. Las 80 h dejan margen sobre ese hueco de fin de semana.
+**Por qué los "diarios" tienen 80 h y no 26.** Varios crons corren de lunes a viernes
+(`* * 1-5`: `reservas_pasivos`, `ust`, `embi_modelo`, `irfcl`), y entre la corrida del viernes y
+la del lunes pasan ~72 h sin que nada esté roto. Las 80 h dejan margen sobre ese hueco de fin de
+semana. El umbral nació cuando la VM se apagaba de 22:00 a 04:45 y los fines de semana (con 26 h,
+`demanda_energia` daba un `SIN_CORRER` falso todos los lunes); desde oct-2026 la VM no se apaga,
+así que los crons de todos los días corren también el fin de semana y los reintentos de las
+22:00 de `ust` y `embi_modelo` sí corren.
 
 **`automotriz` volvió a la ventana 1-10 el 14-ago-2026, contra su propio historial.** Había
 pasado a diario porque ADEFA no tiene fecha de publicación previsible y julio-2026 salió *después
