@@ -181,8 +181,10 @@ daría falsa alarma **todos los meses**.
 
 > **Nota sobre `hidrocarburos`.** Su umbral es el único **estimado y no medido**: al 2026-08 no
 > hay corridas incrementales todavía y la única observación es que el dato de julio-2026 ya
-> estaba disponible el 26-ago. Reajustar cuando haya varios meses de incremental real, igual que
-> se hizo con `comex`.
+> estaba disponible el 26-ago. Esa observación es del Superset de `estadisticas.energia.gob.ar`;
+> desde 2026-12 la fuente es el CKAN de `datos.energia.gob.ar`, cuyo lag de publicación tampoco
+> está medido. Reajustar cuando haya varios meses de incremental real, igual que se hizo con
+> `comex`.
 
 > **Nota sobre `reservas_pasivos` (16/08/2026).** Su cron pasó de 19:15 + 20:30 a 10:00 + 16:30 por
 > pedido explícito, sabiendo el costo: el BCRA sube `diar_bas.xls` a la tarde (~18:22), así que

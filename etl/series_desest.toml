@@ -191,38 +191,48 @@ seasonalma = "s3x5"
 # total = convencional + shale + tight sin dar nada a cambio. Mismo criterio que comex con el
 # índice de valor.
 #
-# CALIBRADO contra la columna desest de los Excel de referencia (scripts/calibrar_hidrocarburos.py).
-# El barrido ordena por el error hasta 2018-12 y NO por el del período completo, a propósito: la
-# referencia se calculó sobre el observado de la compilación del Min. de Economía, que de 2019 en
-# adelante corre ~1% por debajo del primario que ingestamos (ver schema.sql). Ese ~1% está en el
-# insumo, no en la receta: ninguna combinación de parámetros lo cierra. Hasta 2018 las dos fuentes
-# coinciden y ahí la comparación mide de verdad.
+# CALIBRADO contra la columna desest de los Excel de referencia (scripts/calibrar_hidrocarburos.py),
+# recalibrado en 2026-12 con el CKAN de datos.energia.gob.ar como fuente de 2009 en adelante. El
+# barrido ordena por el error dentro de una ventana por serie y NO por el del período completo, a
+# propósito: la referencia se calculó sobre el observado del Excel (columna B), y de 2009 en
+# adelante el nuestro es el CKAN. Esa brecha está en el insumo, no en la receta: ninguna
+# combinación de parámetros la cierra. La ventana es el tramo donde los dos observados coinciden:
+# - gas: 1996-2018. El CKAN coincide con el Excel (+-0.01% anual en 2009-2021, salvo 2017).
+# - petróleo: 1996-2008. El CKAN corre +1.0% arriba del Excel ya en 2009 y +1.9% en 2018, así que
+#   la vieja ventana 1996-2018 (válida con el Superset, que coincidía al 0.000% en 2009-2013) mete
+#   1-2 puntos de insumo en la comparación. Sólo hasta 2008 los dos observados son el mismo Excel.
 #
-# El salto entre las dos ventanas confirma el diagnóstico: en gas el error casi no se mueve
-# (0.061% -> 0.070%) porque las fuentes coinciden en todo el tramo; en petróleo se duplica
-# (0.190% -> 0.394%) que es exactamente donde entra el cambio de fuente.
+# Control: con el observado del propio Excel como insumo (el mismo de la referencia), add +
+# td1coef + s3x5 reproduce EXACTO el desest de gas (0.0000% medio y máximo, 367 meses): todo el
+# error de gas que queda (0.040% en la ventana, 0.095% en el período completo) es del insumo.
 #
-# Sin `start`: las dos series arrancan en 1996-01 y son contiguas (367 meses, sin huecos).
+# Sin `start`: las dos series arrancan en 1996-01 y son contiguas (370 meses a 2026-10, sin huecos).
 [hidrocarburos]
 table = "etl_hidrocarburos"
 desest = ["petroleo", "gas"]
-# add + td1coef + s3x5 es lo que MÁS se acerca en gas: 0.061% de error medio (2.05% máx) hasta
-# 2018. NO reproduce exacto (como aves o bovinos): la referencia se hizo con un método algo
-# distinto de X-13. Ojo con `mult`, que parece la elección natural para una serie de producción
-# estrictamente positiva: acá es 5x peor (0.34% medio, 8.09% máx). El pico de invierno del gas
-# es grande pero NO escala con el nivel — la calefacción la manda el clima y el parque de
-# usuarios, no cuánto se produce.
+# add + td1coef + s3x5 es el ganador en gas: 0.040% de error medio (0.55% máx) en 1996-2018 y
+# 0.095% (1.90% máx) en el período completo; con el Superset daba 0.061% / 0.070%. Sobre el
+# observado del Excel reproduce exacto (ver arriba). Ojo con `mult`, que parece la elección
+# natural para una serie de producción estrictamente positiva: acá es 8x peor (0.32% medio,
+# 8.10% máx). El pico de invierno del gas es grande pero NO escala con el nivel — la calefacción
+# la manda el clima y el parque de usuarios, no cuánto se produce.
 mode = "add"
 td = "td1coef"
 seasonalma = "s3x5"
 
-# Petróleo NO lleva ajuste por días hábiles: `none` da 0.190% de error medio (1.04% máx) contra
-# 0.359% y 3.66% de máximo con td1coef. Tiene sentido físico y coincide con lo medido: el perfil
-# estacional de la serie es de -1.6% invierno/verano una vez sacado el efecto calendario, o sea
-# esencialmente plano. Un pozo no cierra los domingos ni rinde distinto un martes; el regresor de
-# trading-day no tiene nada que explicar y mete ruido. El gas sí lo lleva porque su demanda es de
-# consumo y ahí el calendario del mes pesa.
+# Petróleo: mult + none + s3x5 (recalibrado 2026-12; antes add + none + s3x5). En 1996-2008 da
+# 0.129% de error medio (0.67% máx) contra 0.192% (0.96% máx) del anterior, y en el período
+# completo 0.916% contra 0.956%. No es ruido de la ventana: mult le gana a add en todos los tramos
+# medidos (1996-2005, lejos del empalme: 0.111% contra 0.205%) y también con el observado del
+# Excel como insumo (período completo: 0.120% / 0.58% máx contra 0.218% / 2.95% máx). Con el
+# Superset y la ventana a 2018 había salido add; con el CKAN, add queda segundo.
+# NO lleva ajuste por días hábiles: td1coef da 0.262% (3.63% máx) en mult y 0.371% (3.41% máx) en
+# add. Tiene sentido físico: el perfil estacional de la serie es esencialmente plano (-1.6%
+# invierno/verano una vez sacado el efecto calendario). Un pozo no cierra los domingos ni rinde
+# distinto un martes; el regresor de trading-day no tiene nada que explicar y mete ruido. El gas
+# sí lo lleva porque su demanda es de consumo y ahí el calendario del mes pesa.
 [hidrocarburos.overrides.petroleo]
+mode = "mult"
 td = "none"
 
 [patentamientos]

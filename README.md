@@ -19,9 +19,9 @@ Census X-13** reutilizable. La base es un **Postgres** (en el servidor: `10.0.16
 | `leche` | `etl_leche` | `leche.xlsx` (2015→) | **xlsx MAGyP** (URL fija) |
 | `bovinos` | `etl_bovinos` | `Bovinos.xlsx` (1998→) + planilla MAGyP (1990-1997) | **.xls MAGyP** (link dentro de un PDF) |
 | `demanda_energia` | `etl_demanda_energia` | `energia.xlsx` (2005→) | **xlsx CAMMESA** (URL fija) |
-| `hidrocarburos` | `etl_hidrocarburos` | `petroleo.xlsx` + `Gas.xlsx` (1996→) | **API Superset** Sec. Energía (CSV por chart) |
+| `hidrocarburos` | `etl_hidrocarburos` | `petroleo.xlsx` + `Gas.xlsx` (1996→; la vista lo usa hasta 2008-12) | **CKAN** datos.energia.gob.ar (CSV por recurso, 2009→; URL vía `package_show`) |
 | `ventas_combustibles` | `etl_ventas_combustibles` | — (la fuente trae 2010→) | **API Superset** Sec. Energía (POST por producto); respaldo: zip de argentina.gob.ar (pivot cache, 2020→) |
-| `refinacion` | `etl_refinacion` | — (la fuente trae 2010→) | **API Superset** Sec. Energía (POST por concepto) |
+| `refinacion` | `etl_refinacion` | — (la fuente trae 2010→) | **API Superset** Sec. Energía (POST por concepto); respaldo: zip de argentina.gob.ar (pivot cache, 2020→) |
 | `escrituras_caba` | `etl_escrituras_caba` | — (los informes traen 2016-02→) | **API REST de WordPress** del Colegio de Escribanos |
 | `icc` | `etl_icc` | — (la planilla trae 1998→) | **.xls UTDT** (link resuelto por scrape) |
 | `icg` | `etl_icg` | — (la planilla y el .dta traen 2001→) | **.xls UTDT** (`icg`) + **microdatos .dta** (aperturas); links resueltos por scrape |
@@ -73,9 +73,9 @@ dataset:
 - **hidrocarburos**: producción de petróleo y de gas (Secretaría de Energía). Dos totales,
   `petroleo` en **miles de m3** y `gas` en **millones de m3** (ojo: no comparten unidad), más
   el desagregado por tipo de recurso `<serie>_convencional` / `_shale` / `_tight`. Los totales
-  tienen histórico 1996→ (Excel); el desagregado arranca en 2009, que es donde arranca el dato
-  por pozo del capítulo IV. Sólo se desestacionalizan los dos totales. La fuente publica el
-  total ya desagregado por `concepto` y el total del mes es la suma de los tres.
+  tienen histórico 1996-2008 (Excel) y del CKAN de la Secretaría desde 2009-01, que es donde
+  empalman; el desagregado arranca en 2009. Sólo se desestacionalizan los dos totales. La
+  fuente publica el total, `shale` y `tight`; `convencional` = total − shale − tight.
 - **ventas_combustibles**: ventas al mercado interno de derivados del petróleo (Secretaría de
   Energía), mensual desde 2010-01. Contracara de `hidrocarburos`: aquél mide producción, éste
   comercialización. **51 productos** en formato star-schema (hechos + dimensión
@@ -619,12 +619,13 @@ jueves (día 17 al 24) y el ICG un lunes (día 22 al 28).
 45 15 *         * * /home/jmt/dev/downloader/scripts/run_etl.sh datos_gob
 30 17 *         * * /home/jmt/dev/downloader/scripts/run_etl.sh datos_gob
 # hidrocarburos: la Secretaria de Energia publica el capitulo IV a fines del mes siguiente
-# (julio-2026 ya estaba el 26-ago). Ventana 20-31,1-10 como leche. La corrida son 2 GET de ~9 KB
-# a la API de Superset y es idempotente.
+# (julio-2026 ya estaba el 26-ago). Ventana 20-31,1-10 como leche. La corrida son 3 GET al CKAN
+# de datos.energia.gob.ar (package_show + 2 CSV de ~30 KB, por proxy AR) y es idempotente.
 0  12 20-31,1-10 * * /home/jmt/dev/downloader/scripts/run_etl.sh hidrocarburos
-# ventas_combustibles: misma fuente y mismo borde que hidrocarburos.
+# ventas_combustibles: Superset de la Sec. Energia (respaldo: zip de argentina.gob.ar); mismo
+# borde que hidrocarburos.
 0  13 20-31,1-10 * * /home/jmt/dev/downloader/scripts/run_etl.sh ventas_combustibles
-# refinacion: misma fuente y mismo borde que los dos de arriba.
+# refinacion: misma fuente (y mismo tipo de respaldo) que ventas_combustibles, mismo borde.
 0  14 20-31,1-10 * * /home/jmt/dev/downloader/scripts/run_etl.sh refinacion
 # comex: INDEC publica el ICA a mediados del mes siguiente (junio-2026 quedo en las planillas el
 # 20-jul). Ventana 18-31, igual que granos. La corrida re-lee siempre los meses de los anios que
@@ -843,7 +844,7 @@ Parametrización actual (calibrada contra la referencia de cada serie, error ~0)
 | bovinos | `produccion` | `add` | `td1coef` | `s3x5` | — |
 | demanda_energia | `no_residencial` | `add` | `td1coef` | `s3x5` | — |
 | hidrocarburos | `gas` | `add` | `td1coef` | `s3x5` | — |
-| hidrocarburos | `petroleo` | `add` | **`none`** | `s3x5` | — |
+| hidrocarburos | `petroleo` | **`mult`** | **`none`** | `s3x5` | — |
 | ventas_combustibles | `gasoil` | `add` | **`td`** | `s3x5` | — |
 | ventas_combustibles | `nafta`, `glp` | `add` | `td1coef` | `s3x5` | — |
 | ventas_combustibles | `asfaltos` | **`mult`** | **`td`** | **`s3x9`** | — |
@@ -895,21 +896,28 @@ Parametrización actual (calibrada contra la referencia de cada serie, error ~0)
 > Fuente en MWh → se guarda en GWh (÷1000); `no_residencial` = Demanda No Residencial + Demanda
 > No Estacionalizada. Guión de calibración: `scripts/calibrar_demanda_energia.py`.
 
-> **hidrocarburos** se calibra contra la columna `desest` de `petroleo.xlsx` / `Gas.xlsx`, pero
-> **la ventana de comparación corta en 2018-12** a propósito. La referencia se calculó sobre el
-> observado de la compilación del Min. de Economía, que de 2019 en adelante corre ~1% por debajo
-> del dato primario que ingestamos (ver *La fuente de hidrocarburos*). Ese ~1% está en el insumo,
-> no en la receta. En esa ventana: **gas** `add` + `td1coef` + `s3x5` da 0.061% medio (2.05% máx)
-> y **petroleo** `add` + `none` + `s3x5` da 0.190% medio (1.04% máx). Ninguna reproduce exacto.
+> **hidrocarburos** se calibra contra la columna `desest` de `petroleo.xlsx` / `Gas.xlsx`, con
+> **una ventana de comparación por serie** (recalibrado 2026-12, con el CKAN como fuente de 2009
+> en adelante). La referencia se calculó sobre el observado del Excel, y el nuestro es el CKAN
+> desde 2009: la brecha está en el insumo, no en la receta. **gas** coincide con el Excel
+> (±0,01% anual en 2009-2021, salvo 2017) y se mide en 1996-2018; **petroleo** del CKAN corre
+> +1,0% arriba ya en 2009 y +1,9% en 2018, así que sólo 1996-2008 (los dos observados son el mismo
+> Excel) mide la receta. En esas ventanas: **gas** `add` + `td1coef` + `s3x5` da 0.040% medio
+> (0.55% máx; 0.095% en el período completo) y **petroleo** `mult` + `none` + `s3x5` da 0.129%
+> medio (0.67% máx; 0.916% en el período completo), contra 0.192% (0.96% máx) del `add` anterior.
 >
-> Dos resultados del barrido que valen la pena, porque contradicen la intuición:
+> Tres resultados del barrido que valen la pena:
+> - **gas reproduce exacto sobre su propio insumo.** Con el observado del Excel (el mismo de la
+>   referencia) en vez del empalme, `add` + `td1coef` + `s3x5` da 0.0000% medio y máximo en los
+>   367 meses: todo el error de gas que queda es del CKAN, no de X-13.
 > - **gas NO es multiplicativa.** Parece que debería serlo (producción, siempre positiva, pico
->   estacional grande), pero `mult` es 5x peor: 0.34% medio y 8.09% máx. El pico de invierno lo
+>   estacional grande), pero `mult` es 8x peor: 0.32% medio y 8.10% máx. El pico de invierno lo
 >   manda el clima y el parque de usuarios, no el nivel de producción: es aditivo.
-> - **petroleo no lleva trading-day.** `none` gana claro contra `td1coef` (0.190% vs 0.359%
->   medio, y 1.04% vs 3.66% de máximo). Coincide con lo medido: su perfil estacional es de
->   −1.6% invierno/verano una vez sacado el calendario, o sea plano. Un pozo no cierra los
->   domingos. Guión: `scripts/calibrar_hidrocarburos.py`.
+> - **petroleo es `mult` y no lleva trading-day.** `mult` le gana a `add` en todos los tramos y
+>   con los dos insumos (sobre el Excel: 0.120% contra 0.218% medio, 0.58% contra 2.95% máx).
+>   `none` gana claro contra `td1coef` (0.129% vs 0.262% medio, 0.67% vs 3.63% máx): su perfil
+>   estacional es de −1.6% invierno/verano una vez sacado el calendario, o sea plano. Un pozo no
+>   cierra los domingos. Guión: `scripts/calibrar_hidrocarburos.py`.
 
 > **ventas_combustibles** tiene el caso más interesante del cuadro: **`gasoil_mas_nafta` NO se
 > ajusta directo, se DERIVA sumando `gasoil` + `nafta` ya ajustadas** (ajuste indirecto). Las dos
@@ -1489,65 +1497,66 @@ histórico profundo (2005→2022) sale de `etl/datasets/demanda_energia/data/ene
 
 ## La fuente de hidrocarburos (Secretaría de Energía)
 
-`etl/datasets/hidrocarburos/source.py` NO scrapea el dashboard: `estadisticas.energia.gob.ar`
-corre **Apache Superset con la API REST abierta** (sin login y sin CSRF), así que un GET trae el
-CSV que el panel ofrece por el botón de los tres puntos:
+Desde el 2026-12-09 la única fuente es el **CKAN de `datos.energia.gob.ar`**, dataset
+`produccion-de-petroleo-y-gas-por-pozo`. Hasta noviembre de 2026 era el Superset de
+`estadisticas.energia.gob.ar` (charts 480/492), que desde ~2026-12-01 responde 503 en todas las
+rutas; ese código queda en la historia de git. Detalle completo en el docstring de
+`etl/datasets/hidrocarburos/source.py`.
 
-```
-GET /api/v1/dashboard/<id>/charts        -> el form_data de cada panel (de ahí sale el slice_id)
-GET /api/v1/chart/<slice_id>/data/?format=csv   -> los datos ya agregados
-```
+Sirven dos recursos, uno por serie (*"Serie histórica de producción de petróleo / de Gas Natural
+por cuenca y sub tipo de recurso (Capítulo IV)"*). La URL termina en un sufijo que cambia con cada
+versión del archivo, así que **no se hardcodea**: cada corrida la resuelve con
+`/api/3/action/package_show` (`source.get_recursos`) y busca el recurso por nombre normalizado. Si
+no hay exactamente uno por serie, corta con `RecursoAmbiguo`. Un solo request trae la serie entera
+(~30 KB, 2006→): el incremental filtra en memoria.
 
-Los dos paneles que se usan son los de la serie mensual por tipo: **petróleo** dashboard 68 →
-slice **480**, **gas** dashboard 74 → slice **492**. Cada uno devuelve una fila por mes y una
-columna por `concepto` (convencional / shale / tight). Un solo request trae la serie entera
-(~9 KB), así que no hay endpoint "por mes" ni falta: el incremental filtra en memoria.
+El CSV trae una fila por mes con una columna por cuenca, el `total`, `shale` y `tight`.
+**`convencional` no es columna**: se deriva como total − shale − tight. Las cuencas no se guardan,
+pero su suma tiene que dar el total (0,1% de tolerancia). Una columna desconocida o faltante
+**corta** el parseo en vez de ignorarse: una cuenca o un tipo de recurso nuevo cambia la identidad
+del total, e ignorarlo dejaría un número plausible y equivocado.
 
-> **Ojo con las unidades.** La columna del dataset de gas se llama `cantidad_mm3` y la de
-> petróleo `cantidad_m3`, pero **las dos vienen en miles de m3**. Hay que dividir por 1000 para
+> **Ojo con las unidades.** Petróleo viene en m3 y gas en miles de m3; se divide por 1000 para
 > llegar a las unidades publicadas: petróleo en **miles de m3**, gas en **millones de m3**.
 
-El total del mes es la **suma de los tres conceptos**: `concepto` es la única dimensión de medida
-del dataset (el resto es empresa / área / cuenca / provincia), verificado pidiendo el desagregado
-por provincia con un POST a `/api/v1/chart/data` — la suma por provincia coincide con el total del
-chart con 0,0000% de error. Si aparece un `concepto` que el mapeo no reconoce el parser **corta**
-en vez de ignorarlo: ignorarlo subestimaría el total en silencio, y el número resultante seguiría
-siendo plausible.
+`datos.energia.gob.ar` no completa el TCP desde la IP del server: las tres requests (package_show
+y los dos CSV) van por `etl.core.proxies` (directo y, si falla, proxies AR de Webshare).
 
-El certificado TLS del host está **incompleto** (falta la cadena intermedia) → `verify=False`,
-igual que ADEFA.
+### CKAN contra el Superset
 
-### Por qué el histórico y el incremental no son la misma fuente
+Las dos fuentes **no clasifican igual el tipo de recurso**: contra el Superset, el CKAN da tight
+~+2%, convencional ±2% y shale idéntico. En el total, desde 2019, la diferencia es **+0,67% en
+petróleo y −0,09% en gas**. Por eso no se mezclan: la serie 2009→ se recargó entera desde el CKAN
+(`python -m etl hidrocarburos --all --force`) y la vista `_actual` muestra el CKAN en todo 2009→.
+Las filas del Superset siguen en la tabla (append-only), tapadas por el snapshot más nuevo.
 
-Superset arranca en **2009-01**, que es donde arranca el dato por pozo (declaraciones juradas del
-capítulo IV). El tramo 1996-2008 sale de los Excel de referencia, cuya columna observada viene de
-la serie `41.3_PC_0_A_14` / `41.3_GN_0_A_11` de datos.gob.ar — que **no es de la Secretaría de
-Energía**: es el dataset 41 *"Indicadores de producción de la Industria manufacturera"* de la
+### El empalme: Excel hasta 2008-12, CKAN desde 2009-01
+
+El tramo 1996-2008 sale de los Excel de referencia, cuya columna observada viene de la serie
+`41.3_PC_0_A_14` / `41.3_GN_0_A_11` de datos.gob.ar — que **no es de la Secretaría de Energía**:
+es el dataset 41 *"Indicadores de producción de la Industria manufacturera"* de la
 **Subsecretaría de Programación Macroeconómica** (Min. Economía), una compilación secundaria.
 
-En el solapamiento las dos no dan igual, y en la vista `_actual` **gana Superset** (`provisorio`
-sobre el histórico `NULL`) porque es la fuente primaria y publica un mes antes. La brecha en
-petróleo, medida contra una tercera serie (`PROD_PET_SESCO_6_1`, también de Sec. Energía, hasta
-2018):
+El CKAN arranca en 2006-01, pero el petróleo de 2006-2008 da **2,7-4,5% por debajo** del Excel y
+salta ~5,5 puntos entre 2008 y 2009: ese tramo no es consistente con el resto del archivo (el dato
+por pozo de esos años parece incompleto). Por eso se carga desde **2009-01**, como con el Superset.
+CKAN / Excel − 1, promedio anual:
 
-| tramo | Superset vs SESCO | SSPM vs SESCO |
-|---|---|---|
-| 2009-2018 | +0.059% | +0.001% |
+| año | 2006 | 2007 | 2008 | 2009 | 2013 | 2018 | 2019 | 2020 | 2025 |
+|---|---|---|---|---|---|---|---|---|---|
+| petróleo | −2,7% | −3,2% | −4,5% | +1,0% | +1,4% | +1,9% | +2,0% | +2,0% | +1,1% |
+| gas | +0,5% | +0,3% | +0,3% | +0,0% | +0,0% | +0,0% | −0,0% | −0,0% | −0,0% |
 
-Las tres coinciden hasta ~2013. Después la brecha Superset−SSPM crece monótona: +0.015% (2014),
-+0.132% (2016), +0.342% (2018), +0.909% (2019), +1.126% (2020), +0.828% (2026), y desde 2014 son
-**12/12 meses por año** con Superset arriba. No se explica por provincia (las 15 correlacionan
-*negativo* con la brecha) ni por concepto; en absoluto es de ~25-35 mil m3/mes desde 2019, casi
-plana. Lo más consistente es que la compilación de Economía **no absorbe las correcciones
-retroactivas** de las DDJJ.
+> **El empalme en petróleo tiene escalón**: el CKAN queda +1,0% arriba del Excel ya en 2009, así
+> que unir en 2009-01 deja un salto residual de ~+1 punto. En gas el escalón es ~0. Con el
+> Superset no había escalón (coincidía con el Excel al 0,000% en 2009-2013). La consecuencia
+> asumida es que el d11 de petróleo no reproduce la columna `desest` de referencia de 2009 en
+> adelante (1-2%), porque esa referencia se calculó sobre el otro observado; por eso la
+> calibración de petróleo se mide en 1996-2008 (ver *Desestacionalización*).
 
-> **El empalme no tiene escalón**: en 2009-2013 las dos fuentes coinciden con 0,000%, así que unir
-> el histórico con Superset en 2009-01 no introduce un salto de nivel. La consecuencia sí asumida
-> es que el d11 no reproduce la columna `desest` de referencia de 2019 en adelante (~1%), porque
-> esa referencia se calculó sobre el otro observado.
-
-**Gas no tiene este problema**: Superset vs `41.3_GN_0_A_11` da 207/210 meses con error <1% y
-0.064% de error medio.
+En el solapamiento con el Excel (2009→) **gana el CKAN** en la vista `_actual` (`provisorio`
+sobre el histórico `NULL`): es la fuente primaria (DDJJ por pozo), publica antes y absorbe las
+correcciones retroactivas de las declaraciones juradas, que la compilación de Economía no.
 
 ### Backfill inicial
 
@@ -1557,7 +1566,7 @@ retroactivas** de las DDJJ.
 ```bash
 python -m etl init-db hidrocarburos
 python -m etl hidrocarburos load-history     # 734 filas (2 series x 367 meses)
-python -m etl hidrocarburos --all            # 1688 filas (2 totales + 6 tipos, 2009->)
+python -m etl hidrocarburos --all            # 2 totales + 6 tipos por mes, 2009-> (CKAN)
 python -m etl redesest hidrocarburos
 ```
 
@@ -1566,7 +1575,8 @@ sirviendo el histórico del Excel en todo 2009-2026.
 
 ## La fuente de ventas_combustibles (Secretaría de Energía)
 
-Mismo servidor Superset que `hidrocarburos`, pero por otro camino: acá **no alcanza un chart
+El Superset de `estadisticas.energia.gob.ar` (el que usaba `hidrocarburos` antes de pasar al
+CKAN), pero por otro camino: acá **no alcanza un chart
 guardado**. Los charts de los dashboards 4, 5 y 6 traen el total del mes sin abrir por producto, y
 el único que abre (`slice=31`) llega truncado por `row_limit`. El desagregado se pide con un
 `query_context` propio:

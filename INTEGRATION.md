@@ -781,6 +781,10 @@ order by date_informe desc limit 5;
 > **millones de m3**, así que no se suman entre sí. Además conviven el total y su desagregado por
 > tipo de recurso: `sum(valor)` sobre todo el dataset **cuenta doble**. Para el total filtrá
 > `serie in ('petroleo','gas')`. Los totales arrancan en 1996-01 y el desagregado en 2009-01.
+> Los totales empalman dos fuentes: el Excel histórico hasta 2008-12 y el CKAN de
+> datos.energia.gob.ar (Sec. Energía) desde 2009-01. En `gas` el empalme no tiene escalón; en
+> `petroleo` deja un salto residual de **~+1 punto en ene-2009** (el CKAN corre arriba del
+> histórico), así que una variación que cruce 2008→2009 en petróleo lo incluye.
 >
 > **Los tres datasets de autos NO se solapan y se pueden sumar o mirar juntos sin miedo:**
 > `automotriz` es producción/ventas/exportación de **fábrica** (ADEFA), `patentamientos` son
