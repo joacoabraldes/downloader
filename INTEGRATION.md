@@ -35,6 +35,7 @@ filas por `(serie, mes)`. Para consumir hay **dos vistas por dataset** que ya re
 | `icg` | `etl_icg` | `etl_icg_actual` | `etl_icg_desest` (vacía: no se desestacionaliza) |
 | `datos_gob` | `etl_datos_gob` + dimensión `etl_datos_gob_series` | `etl_datos_gob_actual` (+ `_real` y `_completo`) | `etl_datos_gob_desest` (las 2 de ventas + las 2 de comercio exterior) |
 | `comex` | `etl_comex` + dimensión `etl_comex_series` | `etl_comex_actual` | `etl_comex_desest` (sólo las 6 de cantidad) |
+| `irfcl` | `etl_irfcl` + dimensión `etl_irfcl_series` | `etl_irfcl_actual` | — (stock a precio de mercado, no se desestacionaliza; `date` = último día del mes; `irfcl_total` = suma de los 5 componentes, no sumar el dataset) |
 | `compras_granos` | `etl_compras_granos` | `etl_compras_granos_actual` | — (semanal, no se desestacionaliza) |
 | `fob_granos` | `etl_fob_granos` | `etl_fob_granos_diario` / `etl_fob_granos_mensual` | — (diario, no se desestacionaliza) |
 | `embi` | `etl_embi` + dimensión `etl_embi_series` | `etl_embi_actual` | — (diario, no se desestacionaliza) |

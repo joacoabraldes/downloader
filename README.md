@@ -27,6 +27,7 @@ Census X-13** reutilizable. La base es un **Postgres** (en el servidor: `10.0.16
 | `icg` | `etl_icg` | — (la planilla y el .dta traen 2001→) | **.xls UTDT** (`icg`) + **microdatos .dta** (aperturas); links resueltos por scrape |
 | `datos_gob` | `etl_datos_gob` | — (la API trae 1965→) | **API oficial** `apis.datos.gob.ar/series` + **API REST INDEC** (`ipc_nacional`, token) + **.csv/.xls INDEC** y **PDF Trabajo** (URLs fijas) |
 | `comex` | `etl_comex` | — (las planillas traen 2004→) | **2 .xls INDEC** (URLs fijas, `xlrd`) |
+| `irfcl` | `etl_irfcl` + dimensión `etl_irfcl_series` | FMI IRFCL 2006-07→2007-11 (`--all`) | **PDF BCRA** planilla IRFCL `tempMMAA.pdf` (2007-12→, pdfplumber); respaldo: **API IRFCL del FMI** (SDMX) |
 
 Las tablas están en formato **long** (una fila por `serie, date, estado`). Series por
 dataset:

@@ -80,7 +80,14 @@ create or replace view series_actual as
   -- comex son 18 numeros indice base 2004=100 (valor/precio/cantidad x rubro). El desarme del
   -- slug en flujo/indice/rubro esta en etl_comex_actual, que ya trae la dimension.
   select 'comex'::text as dataset, serie, date, valor, estado, fuente, ingested_at
-    from etl_comex_actual;
+    from etl_comex_actual
+  union all
+  -- irfcl son STOCKS de reservas a fin de mes (date = ultimo dia del mes, no el primero), a
+  -- precio de mercado. Mezcla unidades: todo en USD millones salvo `irfcl_oro_oz` (millones de
+  -- onzas troy), y `irfcl_total` es la suma de los cinco componentes: no sumar el dataset. Sin
+  -- X-13, asi que no tiene rama en series_desest.
+  select 'irfcl'::text as dataset, serie, date, valor, estado, fuente, ingested_at
+    from etl_irfcl_actual;
 
 -- Serie desestacionalizada (X-13) de todos los datasets, un valor por serie/mes.
 -- `parametros` (jsonb) trae lo que se usó en la corrida X-13 (modo mult/add, metodo, etc.).

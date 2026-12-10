@@ -140,6 +140,12 @@ with esperado(dataset, horas_max, dias_max_dato) as (values
                                      --   Medido sobre el `Last Saved` de las dos planillas, no sobre
                                      --   ingested_at: al 2026-08 no hay corridas incrementales todavia.
                                      --   Reajustar cuando haya varios meses de observacion real.
+    ('irfcl',            80,  80),   -- cron L-V 12:30 -> fin de semana ~72 h, como los diarios
+                                     --   dato: `date` = ULTIMO dia del mes. El BCRA publica la
+                                     --   planilla IRFCL 4 a 6 semanas despues del cierre (oct-2026
+                                     --   ya estaba el 10-dic) -> edad del label al publicar hasta
+                                     --   ~42 d, y sigue envejeciendo un mes mas hasta el proximo:
+                                     --   42 + 31 = 73 + margen = 80. UMBRAL ESTIMADO, no medido.
     ('reservas_pasivos', 80,  11),   -- cron L-V 10:00 y 16:30 -> hueco max vie 16:30 a lun 10:00 ~65 h
                                      --   dato: 8 -> 11 el 16/08/2026, junto con el cambio de horario del cron.
                                      --   Medido sobre las 27 fechas de incremental real (descartando los lotes

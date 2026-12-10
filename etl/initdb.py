@@ -20,7 +20,7 @@ ESTIMACIONES_SCHEMA = Path(__file__).parent / "schema_estimaciones.sql"
 MONTHLY = ["granos", "cemento", "automotriz", "patentamientos", "transferencias", "acero",
            "aves", "leche", "bovinos", "demanda_energia", "hidrocarburos",
            "ventas_combustibles", "refinacion", "escrituras_caba", "icc", "icg", "datos_gob",
-           "comex"]
+           "comex", "irfcl"]
 # Datasets diarios: gatean la vista unificada series_diarias_actual (carril separado).
 DAILY = ["reservas_pasivos", "fob_granos", "embi", "ust"]
 # Datasets semanales: sin vista unificada de carril (los de estimaciones entran a
