@@ -4,7 +4,7 @@ from __future__ import annotations
 import datetime as dt
 import unittest
 
-from etl.datasets.embi_modelo import modelo
+from etl.datasets.embi_modelo import modelo, source
 
 D = dt.date
 CURVA = (0.04, 0.045, 0.05)   # 2, 5 y 10 años, en decimal
@@ -92,6 +92,22 @@ class CalibracionTest(unittest.TestCase):
         pruebas = modelo.backtest(canasta, embi, ventana=260)
         self.assertEqual(len(pruebas), 299 - 260)
         self.assertTrue(all(abs(p.error) < 1e-9 for p in pruebas))
+
+
+class AgruparBonosTest(unittest.TestCase):
+    def test_fila_repetida_queda_la_ultima_y_se_informa(self):
+        filas = [("GD30C", D(2026, 11, 16), 0.16, 1.5, 64),
+                 ("GD35C", D(2026, 11, 16), 0.13, 4.7, 100),
+                 ("GD30C", D(2026, 11, 16), 0.17, 1.6, 64)]
+        obs, repetidas = source.agrupar_bonos(filas)
+        self.assertEqual(obs[D(2026, 11, 16)]["GD30C"], (0.17, 1.6, 64.0))
+        self.assertEqual(len(obs[D(2026, 11, 16)]), 2)
+        self.assertEqual(repetidas, [("GD30C", D(2026, 11, 16))])
+
+    def test_sin_repetidas(self):
+        obs, repetidas = source.agrupar_bonos([("GD30C", D(2026, 11, 16), 0.16, None, 64)])
+        self.assertEqual(obs[D(2026, 11, 16)]["GD30C"], (0.16, None, 64.0))
+        self.assertEqual(repetidas, [])
 
 
 if __name__ == "__main__":

@@ -204,12 +204,12 @@ with esperado(dataset, horas_max, dias_max_dato) as (values
                                      --   etl_embi_series, la cuenta esta en embi/schema.sql) y entra por el
                                      --   CTE `por_serie`. El max(date) del dataset es ciego a un pais
                                      --   congelado: `global` sigue avanzando. UMBRAL ESTIMADO, no medido.
-    ('ust',              80,   7),   -- cron L-V 19:00 -> fin de semana ~72 h, como los otros diarios
+    ('ust',              80,   7),   -- cron L-V 19:00 y 22:00 (reintento) -> fin de semana ~72 h
                                      --   dato: el Tesoro publica la curva del dia ~18:15 ART -> lag
                                      --   normal 0 dias, 3 un lunes antes de correr, 4 con un feriado
                                      --   de EEUU pegado al finde. 4 + margen = 7. UMBRAL ESTIMADO.
     ('embi_modelo',      80,   7)    -- derivado (calibracion nocturna, terminal_embi_canasta y
-                                     --   terminal_embi_modelo), cron L-V -> ~72 h. dato:
+                                     --   terminal_embi_modelo), cron L-V 19:15 y 22:15 -> ~72 h. dato:
                                      --   `ultimo_dato` = max(fecha) de terminal_embi_canasta
                                      --   (ultima rueda con los seis Globales y la curva UST), no la
                                      --   fecha de la corrida: envejece si bonds_ytm_historico o

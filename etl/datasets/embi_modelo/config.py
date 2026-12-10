@@ -32,6 +32,9 @@ BONOS_TABLE = "terminal_embi_bonos"
 TICKERS = ["GD29C", "GD30C", "GD35C", "GD38C", "GD41C", "GD46C"]
 SETTLEMENT = "A-24HS"
 METODO = "CALC"
+# bonds_ytm_historico.cotizacion: 1 = pesos, 3 = MEP, 4 = cable. La clave de la tabla es
+# (ticker, cotizacion, fecha, settlement, metodo): con este filtro hay una fila por bono y rueda.
+COTIZACION = 4
 
 NODOS_UST = (2, 5, 10)         # años; la curva se interpola entre estos nodos
 VENTANA = 260                  # diferencias diarias usadas para calibrar (~1 año de ruedas)

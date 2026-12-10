@@ -2,7 +2,8 @@
 
 Insumos, todos en la misma base:
   - `bonds_ytm_historico` (de otra app, sólo lectura): ticker, fecha, yield (DECIMAL), mduration
-    (años) y residual (% del nominal en circulación). Filtro settlement/metodo de config.
+    (años) y residual (% del nominal en circulación). Filtro settlement/metodo/cotizacion de
+    config; una fila repetida no corta la corrida (ver `agrupar_bonos`).
   - `etl_ust_actual` (dataset `ust`): curva del Tesoro en PORCENTAJE -> se pasa a decimal.
   - `etl_embi_actual` serie 'argentina': EMBI en PUNTOS BÁSICOS.
   - `terminal_embi_bonos`: monto emitido de cada bono (seed en schema.sql).
@@ -19,19 +20,32 @@ class DatosInconsistentes(RuntimeError):
     """Los insumos no tienen la forma esperada. No se adivina: se corta."""
 
 
-def leer_bonos(conn) -> dict[dt.date, dict[str, modelo.Bono]]:
-    """{fecha: {ticker: (yield, mduration, residual)}} de los tickers de config."""
-    sql = ("select ticker, fecha, yield, mduration, residual from bonds_ytm_historico "
-           "where settlement = %s and metodo = %s and ticker = any(%s)")
+def agrupar_bonos(filas) -> tuple[dict[dt.date, dict[str, modelo.Bono]], list[tuple[str, dt.date]]]:
+    """Filas (ticker, fecha, yield, mduration, residual), ordenadas de la más vieja a la más nueva
+    por `updated_at` -> ({fecha: {ticker: bono}}, repetidas).
+
+    Si un bono aparece dos veces en la misma rueda (la otra app cargó una fila de más) queda la
+    última cargada y el par (ticker, fecha) se devuelve en `repetidas` para informarlo. No corta
+    la corrida: el job no depende de que bonds_ytm_historico venga limpio.
+    """
     obs: dict[dt.date, dict[str, modelo.Bono]] = {}
+    repetidas: list[tuple[str, dt.date]] = []
+    for ticker, fecha, y, md, res in filas:
+        dia = obs.setdefault(fecha, {})
+        if ticker in dia:
+            repetidas.append((ticker, fecha))
+        dia[ticker] = tuple(float(v) if v is not None else None for v in (y, md, res))
+    return obs, repetidas
+
+
+def leer_bonos(conn) -> tuple[dict[dt.date, dict[str, modelo.Bono]], list[tuple[str, dt.date]]]:
+    """Rendimientos de los tickers de config, agrupados con `agrupar_bonos`."""
+    sql = ("select ticker, fecha, yield, mduration, residual from bonds_ytm_historico "
+           "where settlement = %s and metodo = %s and cotizacion = %s and ticker = any(%s) "
+           "order by updated_at nulls first")
     with conn.cursor() as cur:
-        cur.execute(sql, (config.SETTLEMENT, config.METODO, config.TICKERS))
-        for ticker, fecha, y, md, res in cur:
-            dia = obs.setdefault(fecha, {})
-            if ticker in dia:
-                raise DatosInconsistentes(f"bonds_ytm_historico: fila repetida {ticker} {fecha}")
-            dia[ticker] = tuple(float(v) if v is not None else None for v in (y, md, res))
-    return obs
+        cur.execute(sql, (config.SETTLEMENT, config.METODO, config.COTIZACION, config.TICKERS))
+        return agrupar_bonos(cur.fetchall())
 
 
 def leer_curvas(conn) -> dict[dt.date, modelo.Curva]:

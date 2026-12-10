@@ -219,7 +219,7 @@ select * from m, d;
 - Pesos: `select ticker, monto_emitido_usd from terminal_embi_bonos` (seis filas).
 - Curva del Tesoro: `select tenor, tasa from etl_ust_actual where fecha = (select max(fecha) from
   etl_ust_actual) and tenor in (2, 5, 10)`. `tasa` en PORCENTAJE (4.83 = 4,83 %): dividir por 100.
-  Durante la rueda es la curva del cierre anterior (la del día entra a las 19:00).
+  Durante la rueda es la curva del cierre anterior (la del día entra a las 19:00, con reintento a las 22:00).
 
 **2. Datos en vivo por bono** (servicio CALC, mismos parámetros que `bonds_ytm_historico`):
 
@@ -283,7 +283,7 @@ del 16-nov: 2 años 4,83 %, 5 años 4,93 %, 10 años 5,12 %)
 Durante la rueda la curva del Tesoro es la del cierre anterior: si las tasas de EEUU se mueven en
 el día, el estimado incorpora ese movimiento como riesgo argentino. El 16-nov las tasas bajaron
 5 pb: la canasta da 899,94 con la curva vieja y 904,94 con la del día (≈4,5 pb en el estimado).
-Se corrige a las 19:00, cuando entra la curva del día.
+Se corrige a las 19:15 (o a las 22:15 si el Tesoro publicó tarde), cuando entra la curva del día.
 
 ## Series semanales — carril separado
 

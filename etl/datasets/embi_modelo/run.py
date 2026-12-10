@@ -9,6 +9,8 @@ con las últimas `config.VENTANA` diferencias. Escribe, en una sola transacción
   - `terminal_embi_modelo`: una fila por día de corrida (`fecha_calculo` = fecha local), UPSERT.
 
 Son tablas DERIVADAS, no observadas: correr dos veces con los mismos insumos no cambia nada.
+Los contadores del resumen (nuevos/actualizados/sin_cambios) son los de la canasta; la fila de
+la calibración se informa en su propia línea.
 Si hay menos de `config.VENTANA` diferencias, o falta algún insumo, la corrida falla
 (`rep.error`) y no escribe nada.
 
@@ -38,12 +40,16 @@ def main(argv=None) -> None:
     try:
         try:
             montos = source.leer_montos(conn)
-            obs = source.leer_bonos(conn)
+            obs, repetidas = source.leer_bonos(conn)
             curvas = source.leer_curvas(conn)
             embi = source.leer_embi(conn)
         except source.DatosInconsistentes as e:
             rep.error(f"insumos: {e} (no se escribió nada)")
             return
+        if repetidas:
+            rep.info(f"bonds_ytm_historico: {len(repetidas)} filas repetidas (mismo bono y rueda); "
+                     f"se usa la última cargada. Ej.: "
+                     + ", ".join(f"{t} {f}" for t, f in repetidas[-SALTEADAS_A_MOSTRAR:]))
         if not curvas:
             rep.error("etl_ust_actual no tiene ningún día con los nodos 2, 5 y 10 años "
                       "(¿falta correr `python -m etl ust --desde 2020`?)")
@@ -98,6 +104,9 @@ def main(argv=None) -> None:
         except Exception:
             conn.rollback()
             raise
+        # El conteo del reporte (y de etl_control_ejecucion) es el de la canasta, la serie que
+        # mide `ULTIMO_DATO_SQL`: una rueda nueva = una fila nueva. La fila de la calibración
+        # (una por noche) se informa aparte y no suma.
         for st, k in (("nuevo", "nuevas"), ("actualizado", "cambiadas"),
                       ("sin_cambios", "sin_cambios")):
             for _ in range(n[k]):
@@ -107,7 +116,7 @@ def main(argv=None) -> None:
         if n["borradas"]:
             rep.sumar("desaparecidas", n["borradas"])
             rep.info(f"  {n['borradas']} ruedas guardadas ya no son calculables: borradas")
-        rep.item(fecha_calculo.isoformat(), status, factor=round(cal.factor, 4))
+        rep.info(f"{config.TABLE}: {fecha_calculo} factor={cal.factor:.4f} -> {status}")
     finally:
         rep.summary()
         conn.close()
