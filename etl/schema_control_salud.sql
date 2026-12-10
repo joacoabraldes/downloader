@@ -68,9 +68,9 @@ with esperado(dataset, horas_max, dias_max_dato) as (values
                                      --   El respaldo por gacetillas NO ayuda a acortarlo: adelanta el
                                      --   dato solo si el ETL corre, y con esta ventana no corre entre
                                      --   el 11 y el 31.
-    ('patentamientos',   80,  75),   -- cron DIARIO (0 13 * * *) desde el cambio a la DNRPA.
-                                     --   APLICAR (init-db) RECIEN cuando se cambie el cron: con la
-                                     --   ventana 1-10 vieja, 80 h daria SIN_CORRER del 14 al 31.
+    ('patentamientos',   80,  75),   -- cron DIARIO (0 13 * * *) desde el 10-dic-2026 (cambio a la
+                                     --   DNRPA). Aplicado junto con el cron: con la ventana 1-10
+                                     --   vieja, 80 h daria SIN_CORRER del 14 al 31.
                                      --   horas_max 80: igual que los otros diarios (bovinos, cot):
                                      --   tolera ~2 corridas perdidas.
                                      --   dato: `ultimo_dato` = max(date) de la tabla = el ultimo mes

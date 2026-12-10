@@ -595,7 +595,7 @@ jueves (día 17 al 24) y el ICG un lunes (día 22 al 28).
 # Si vuelve a pasar, revertir a `10 12 * * *` y volver horas_max a 80.
 10 12 1-10      * * /home/jmt/dev/downloader/scripts/run_etl.sh automotriz
 0  12 18-31     * * /home/jmt/dev/downloader/scripts/run_etl.sh granos
-0  13 1-10      * * /home/jmt/dev/downloader/scripts/run_etl.sh patentamientos
+0  13 *         * * /home/jmt/dev/downloader/scripts/run_etl.sh patentamientos
 # transferencias: la DNRPA carga el mes apenas cierra (agosto-2026 ya estaba el 02-sep) y
 # despues corrige ese ultimo mes hacia arriba mientras los registros seccionales terminan de
 # informar. La ventana 1-10 cubre las dos cosas: agarra la publicacion y vuelve a leer el mes
@@ -1284,8 +1284,8 @@ python -m etl.datasets.patentamientos.purge_siomaa --yes
 python -m etl redesest patentamientos
 ```
 
-Después: pasar el cron de patentamientos a diario (`0 13 * * *`) y aplicar los umbrales nuevos
-de `etl/schema_control_salud.sql` (`python -m etl init-db`).
+Hecho el 10-dic-2026: el cron de patentamientos pasó a diario (`0 13 * * *`) y se aplicaron los
+umbrales nuevos de `etl/schema_control_salud.sql` (80, 75).
 
 - **`load-history`** es explícito e idempotente. Escribe `estado='definitivo'` con la `fuente`
   de cada recurso (ver *Regla de fuentes*), y la URL del recurso (y en el detalle la versión
