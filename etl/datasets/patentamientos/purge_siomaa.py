@@ -8,19 +8,26 @@ Orden (README *La fuente de patentamientos*):
      alguna desest anterior a la serie DNRPA, ver `run.desest_previa_dnrpa`)
 
 Rompe a propósito la regla append-only del repo, por eso:
+  - "DNRPA" son las dos fuentes (`config.FUENTES_DNRPA`): agregado (total_mercado) y microdato
+    (detalle, y el total_mercado viejo, que se conserva como historia).
   - SE NIEGA a correr (con o sin `--yes`) si:
-    a. las 7 series DNRPA no cubren sin huecos de `config.HISTORY_START` al último mes DNRPA
-       (un purge antes de load-history dejaría la tabla sin observados);
-    b. hay en _actual alguna fila vigente que no es DNRPA (load-history no terminó);
-    c. hay observados de otra fuente POSTERIORES al último mes DNRPA (borrarlos acortaría la
-       serie: esperar a que la DNRPA publique ese mes y correr load-history o run).
+    a. total_mercado (agregado) no cubre sin huecos de `config.HISTORY_START` a su último mes, o
+       el detalle (microdato) al suyo (un purge antes de load-history dejaría la tabla sin
+       observados);
+    b. hay en _actual alguna fila vigente que no es de la fuente DNRPA esperada, salvo las de
+       detalle posteriores al último mes del microdato (`run.es_purgable`): load-history no
+       terminó;
+    c. hay observados de total_mercado de otra fuente POSTERIORES al último mes del agregado
+       (borrarlos acortaría el total: esperar a que la DNRPA publique ese mes y correr
+       load-history o run). En el DETALLE, en cambio, los de otra fuente posteriores al último
+       mes del microdato SÍ se borran: la serie de detalle termina antes, y está aceptado.
   - Sin `--yes` sólo muestra qué borraría.
   - Con `--yes`, en UNA transacción: bloquea la tabla (LOCK ... IN EXCLUSIVE MODE, sólo
     lectura para los demás; espera el lock como mucho `LOCK_TIMEOUT` y si no, aborta), vuelve a chequear a/b/c, vuelca TODA la tabla a
     `~/data/etls/backups/etl_patentamientos_<AAAAMMDD_HHMMSS>.csv` (o `--backup-dir`), verifica
     la cantidad de filas del archivo y recién ahí borra:
-      - observados cuya fuente no es la DNRPA (SIOMAA: NULL y 'definitivo');
-      - desestacionalizadas de fechas sin observado DNRPA.
+      - observados cuya fuente no es DNRPA (SIOMAA: NULL y 'definitivo');
+      - desestacionalizadas de (serie, fecha) sin observado DNRPA.
     Backup y borrado ven el mismo snapshot: nada puede escribir en el medio.
 
 Restaurar el backup (repone las filas borradas, ids incluidos, sin tocar las escritas después
@@ -43,12 +50,15 @@ BACKUP_DIR = os.path.expanduser("~/data/etls/backups")
 # que quedar colgado bloqueando lecturas detrás de la cola del lock.
 LOCK_TIMEOUT = "30s"
 
+# Parámetros de las consultas: las dos fuentes DNRPA.
+PARAMS = {"micro": config.FUENTE_MICRO, "agregado": config.FUENTE_AGREGADO}
 WHERE_OBS = ("estado is distinct from 'desestacionalizado' "
-             "and fuente is distinct from %(fuente)s")
+             "and fuente is distinct from %(micro)s and fuente is distinct from %(agregado)s")
 WHERE_DESEST = (
     "estado = 'desestacionalizado' and not exists ("
     f" select 1 from {config.TABLE} o where o.serie = t.serie and o.date = t.date"
-    "  and o.estado is distinct from 'desestacionalizado' and o.fuente = %(fuente)s)"
+    "  and o.estado is distinct from 'desestacionalizado'"
+    "  and o.fuente in (%(micro)s, %(agregado)s))"
 )
 
 
@@ -101,31 +111,33 @@ def restore_command(path: str) -> str:
 def check_preconditions(conn) -> list[str]:
     """Motivos para NO purgar (lista vacía = se puede). Ver a/b/c en el docstring."""
     motivos = []
-    ultimo, faltan = run.coverage_gaps(run.dnrpa_months(conn))
-    if ultimo is None:
-        return ["no hay filas DNRPA: correr primero `python -m etl patentamientos load-history`"]
-    for serie, meses in faltan.items():
+    cob = run.coverage_gaps(run.dnrpa_months(conn))
+    if cob.vacia:
+        return ["no hay filas DNRPA de total_mercado (agregado) o del detalle (microdato): "
+                "correr primero `python -m etl patentamientos load-history`"]
+    for serie, meses in cob.faltan.items():
         motivos.append(f"{serie}: faltan meses DNRPA {run._meses(meses)} (load-history incompleto)")
+    vigentes = [f for f in run.vigentes_otra_fuente(conn) if not run.es_purgable(f, cob)]
     with conn.cursor() as cur:
-        cur.execute(f"select count(*) from {config.ACTUAL_VIEW} where fuente is distinct from %s",
-                    (config.FUENTE,))
-        n_vig = cur.fetchone()[0]
-        cur.execute(f"select date from {config.TABLE} t where {WHERE_OBS} and date > %(ultimo)s",
-                    {"fuente": config.FUENTE, "ultimo": ultimo})
+        cur.execute(f"select date from {config.TABLE} t where {WHERE_OBS} "
+                    f"and serie = %(total)s and date > %(ultimo)s",
+                    {**PARAMS, "total": config.MAIN_SERIE, "ultimo": cob.ultimo_total})
         posteriores = {r[0] for r in cur.fetchall()}
-    if n_vig:
-        motivos.append(f"{n_vig} filas vigentes en _actual no son DNRPA (load-history no terminó)")
+    if vigentes:
+        motivos.append(f"{len(vigentes)} filas vigentes en _actual no son de la fuente DNRPA "
+                       f"esperada ({run._meses({f[1] for f in vigentes})}) (load-history no "
+                       f"terminó)")
     if posteriores:
-        motivos.append(f"hay observados de otra fuente después del último mes DNRPA "
-                       f"({ultimo:%Y-%m}): {run._meses(posteriores)}; borrarlos acortaría la "
-                       f"serie. Esperar a que la DNRPA los publique y recargar")
+        motivos.append(f"hay observados de total_mercado de otra fuente después del último mes "
+                       f"del agregado ({cob.ultimo_total:%Y-%m}): {run._meses(posteriores)}; "
+                       f"borrarlos acortaría el total. Esperar a que la DNRPA los publique y "
+                       f"recargar")
     return motivos
 
 
 def _count(cur, where) -> list:
     cur.execute(f"select coalesce(estado, 'NULL'), fuente, count(*), min(date), max(date) "
-                f"from {config.TABLE} t where {where} group by 1, 2 order by 1, 2",
-                {"fuente": config.FUENTE})
+                f"from {config.TABLE} t where {where} group by 1, 2 order by 1, 2", PARAMS)
     return cur.fetchall()
 
 
@@ -191,10 +203,9 @@ def purge(conn, backup_dir: str) -> tuple[str, int, int, int]:
         if motivos:
             raise Rechazo("; ".join(motivos))
         path = backup(cur, backup_dir)
-        cur.execute(f"delete from {config.TABLE} t where {WHERE_OBS}", {"fuente": config.FUENTE})
+        cur.execute(f"delete from {config.TABLE} t where {WHERE_OBS}", PARAMS)
         n_obs = cur.rowcount
-        cur.execute(f"delete from {config.TABLE} t where {WHERE_DESEST}",
-                    {"fuente": config.FUENTE})
+        cur.execute(f"delete from {config.TABLE} t where {WHERE_DESEST}", PARAMS)
         n_des = cur.rowcount
         n_viejas = desest_fuera_de_ajuste(cur)
     conn.commit()

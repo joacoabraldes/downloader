@@ -10,6 +10,9 @@ Fixtures (tests/fixtures/):
 Esperado del sample, sep-2026 (27 filas): autos 6, comercial_liviano 8, comercial_pesado 3,
 otros_pesados 3, excluidas 5 (3 por tipo + 2 por trámite), desconocidas 2. Ago-2026 (3
 filas): autos 2, comercial_liviano 1.
+
+Regla de fuentes: total_mercado sale del agregado (config.FUENTE_AGREGADO) y las 6 de detalle
+del microdato (config.FUENTE_MICRO).
 """
 from __future__ import annotations
 
@@ -66,6 +69,22 @@ def _zip_by_month(header, rows) -> bytes:
         for ym, filas in sorted(por_mes.items()):
             z.writestr(f"dnrpa-inscripciones-iniciales-autos-{ym}.csv", _csv_bytes(header, filas))
     return buf.getvalue()
+
+
+def _agg_csv(totales: dict) -> bytes:
+    """CSV del agregado DNRPA con {mes: total}, repartido en dos provincias."""
+    header = ["tipo_vehiculo", "anio_inscripcion_inicial", "mes_inscripcion_inicial",
+              "provincia_inscripcion_inicial", "letra_provincia_inscripcion_inicial",
+              "cantidad_inscripciones_iniciales", "provincia_id"]
+    rows = []
+    for d, n in sorted(totales.items()):
+        rows.append(dict(zip(header, ["Automotores", d.year, d.month, "Buenos Aires", "B",
+                                      n - n // 2, "06"])))
+        rows.append(dict(zip(header, ["Automotores", d.year, d.month, "Córdoba", "X",
+                                      n // 2, "14"])))
+        rows.append(dict(zip(header, ["Motovehículos", d.year, d.month, "Córdoba", "X",
+                                      999, "14"])))
+    return _csv_bytes(header, rows)
 
 
 def _sample_counts():
@@ -221,6 +240,10 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(p.parametros["mapeo_version"], self.m.version)
         self.assertEqual(p.parametros["url"], "u")
         self.assertEqual(p.parametros["desvio_agregado"], 0.0)
+        # brecha del detalle: agregado 27 vs suma de segmentos 20 (+35%) -> aviso, se carga igual
+        self.assertEqual(p.parametros["total_detalle"], 20)
+        self.assertEqual(p.parametros["brecha_agregado"], 0.35)
+        self.assertTrue(any("brecha detalle" in a for a in p.avisos))
         # los desconocidos por debajo del umbral se avisan, no desaparecen
         self.assertTrue(any("TIPO NUEVO DE PRUEBA" in a for a in p.avisos))
 
@@ -244,6 +267,21 @@ class PlanTest(unittest.TestCase):
         plan = run.build_plan(res, self.origen, {SEP: 10000}, self.m)[0]   # +0,30%
         self.assertTrue(plan.load)
         self.assertTrue(any(a.startswith("AVISO") for a in plan.avisos))
+
+    def test_detail_gap_inside_measured_band_is_silent(self):
+        segs = {"autos": 7000, "comercial_liviano": 2000, "comercial_pesado": 600,
+                "otros_pesados": 400}
+        res = {SEP: dataclasses.replace(self.res[SEP], filas=10040, segments=segs,
+                                        detalle_desconocidos=[], desconocidas=0)}
+        ok = run.build_plan(res, self.origen, {SEP: 10040}, self.m)[0]       # brecha +0,40%
+        self.assertTrue(ok.load)
+        self.assertEqual(ok.avisos, [])
+        self.assertEqual(ok.parametros["brecha_agregado"], 0.004)
+        # brecha anormal (+2%) con el conteo de filas en orden: aviso, pero se carga
+        res[SEP] = dataclasses.replace(res[SEP], filas=10200)
+        raro = run.build_plan(res, self.origen, {SEP: 10200}, self.m)[0]
+        self.assertTrue(raro.load)
+        self.assertTrue(any("AVISO brecha detalle" in a for a in raro.avisos))
 
     def test_measured_exception_has_its_own_cap(self):
         feb18 = dt.date(2018, 2, 1)
@@ -300,17 +338,23 @@ class IngestTest(unittest.TestCase):
         url_2025 = next(r["url"] for r in micro["resources"] if r["url"].endswith("-2025.zip"))
         self.packages = {source.MICRO_PACKAGE: micro,
                          source.AGG_PACKAGE: _package("ckan_estadistica_tramites.json")}
-        agg_url = source.aggregate_resource(self.packages[source.AGG_PACKAGE]).url
+        self.agg_url = source.aggregate_resource(self.packages[source.AGG_PACKAGE]).url
+        # Agregado completo 2018-01..2026-09: 3 por mes donde el microdato trae 3 filas (2025 y
+        # ene..ago-2026), 27 en sep-2026 y 100 en los años que el incremental no lee.
+        self.agg = {d: 100 for d in run.window.month_range(config.HISTORY_START, SEP)}
+        self.agg.update({d: 3 for d in run.window.month_range(dt.date(2025, 1, 1), AGO)})
+        self.agg[SEP] = 27
         self.blobs = {URL_2026: _zip_by_month(header, rows + extra),
                       url_2025: _zip_by_month(header, filas_2025),
-                      agg_url: _fixture("dnrpa_agregado_sample.csv")}
+                      self.agg_url: _agg_csv(self.agg)}
         self.inserts = []
 
         def fake_insert(conn, **kw):
             self.inserts.append(kw)
             return "nuevo"
         p1 = mock.patch.object(run.db, "insert_if_changed", side_effect=fake_insert)
-        p2 = mock.patch.object(run, "_non_dnrpa_keys", return_value={("autos", SEP)})
+        p2 = mock.patch.object(run, "_keys_otra_fuente",
+                               return_value={("autos", SEP), ("total_mercado", SEP)})
         p1.start(), p2.start()
         self.addCleanup(mock.patch.stopall)
         self.addCleanup(report.reset_failures)
@@ -323,21 +367,91 @@ class IngestTest(unittest.TestCase):
                               fetch=self.blobs.__getitem__, verbose=False)
         return rep, plan
 
+    def _detalle(self):
+        return [k for k in self.inserts if k["key_vals"][0] != "total_mercado"]
+
+    def _total(self):
+        return {k["key_vals"][1]: k for k in self.inserts if k["key_vals"][0] == "total_mercado"}
+
     def test_loads_published_months_and_october_is_not_published(self):
         rep, plan = self._ingest(dt.date(2026, 11, 2))
         self.assertEqual(report.failures(), [])
-        self.assertEqual(rep.counts["no_publicado"], 1)               # 2026-10
-        self.assertEqual(len(self.inserts), (12 + 9) * 7)              # 2025 + ene..sep-2026 x 7
-        sep = {k["key_vals"][0]: k for k in self.inserts if k["key_vals"][1] == SEP}
-        self.assertEqual(sep["total_mercado"]["row"]["valor"], 20.0)
+        self.assertEqual(rep.counts["no_publicado"], 2)               # 2026-10: total y detalle
+        total = self._total()
+        # total_mercado: el agregado entero desde HISTORY_START (105 meses), no sólo la ventana
+        self.assertEqual(sorted(total), list(run.window.month_range(config.HISTORY_START, SEP)))
+        self.assertEqual(len(self._detalle()), (12 + 9) * 6)          # 2025 + ene..sep-2026 x 6
+        self.assertEqual(total[SEP]["row"]["valor"], 27.0)            # agregado, no la suma (20)
+        self.assertEqual(total[SEP]["fuente"], config.FUENTE_AGREGADO)
+        self.assertEqual(total[SEP]["estado"], "definitivo")
+        self.assertTrue(total[SEP]["force"])                          # fila vigente de otra fuente
+        self.assertFalse(total[AGO]["force"])
+        self.assertEqual(total[SEP]["extra"]["parametros"].adapted["url"], self.agg_url)
+        sep = {k["key_vals"][0]: k for k in self._detalle() if k["key_vals"][1] == SEP}
+        self.assertEqual(sorted(sep), sorted(config.DETALLE))
         self.assertEqual(sep["autos_cl_cp"]["row"]["valor"], 17.0)
         self.assertEqual(sep["autos"]["estado"], "definitivo")
-        self.assertEqual(sep["autos"]["fuente"], config.FUENTE)
+        self.assertEqual(sep["autos"]["fuente"], config.FUENTE_MICRO)
         self.assertTrue(sep["autos"]["force"])                         # fila vigente no DNRPA
         self.assertFalse(sep["comercial_liviano"]["force"])
         params = sep["autos"]["extra"]["parametros"].adapted
         self.assertEqual(params["url"], URL_2026)
         self.assertEqual(params["mapeo_version"], mapping.load().version)
+        self.assertEqual(params["total_detalle"], 20)
+
+    def test_month_only_in_aggregate_loads_only_total_and_does_not_fail(self):
+        # La DNRPA publicó octubre en el agregado y todavía no en el microdato.
+        self.agg[OCT] = 46390
+        self.blobs[self.agg_url] = _agg_csv(self.agg)
+        rep, _ = self._ingest(dt.date(2026, 11, 24))
+        self.assertEqual(report.failures(), [])
+        oct_ = [k for k in self.inserts if k["key_vals"][1] == OCT]
+        self.assertEqual(len(oct_), 1)
+        self.assertEqual(oct_[0]["key_vals"][0], "total_mercado")
+        self.assertEqual(oct_[0]["row"]["valor"], 46390.0)
+        self.assertEqual(oct_[0]["fuente"], config.FUENTE_AGREGADO)
+        self.assertEqual(rep.counts["no_publicado"], 1)               # sólo el detalle de oct
+        self.assertFalse(any(k["key_vals"][1] == OCT for k in self._detalle()))
+
+    def test_aggregate_gap_is_a_failure_for_total_only(self):
+        del self.agg[dt.date(2020, 4, 1)]
+        self.blobs[self.agg_url] = _agg_csv(self.agg)
+        self._ingest(dt.date(2026, 11, 2))
+        fallas = report.failures()
+        self.assertEqual(len(fallas), 1)
+        self.assertIn("2020-04", fallas[0])
+        self.assertIn("total_mercado", fallas[0])
+        self.assertEqual(len(self._detalle()), (12 + 9) * 6)          # el detalle se carga igual
+
+    def test_microdata_down_still_loads_total(self):
+        def micro_caido(pkg):
+            if pkg == source.MICRO_PACKAGE:
+                raise ConnectionError("timeout")
+            return self.packages[pkg]
+        rep = report.Report("patentamientos", "test")
+        plan = run.ingest(None, rep, history=False, today=dt.date(2026, 11, 2),
+                          fetch_package=micro_caido, fetch=self.blobs.__getitem__)
+        self.assertEqual(plan, [])
+        self.assertEqual(len(report.failures()), 1)
+        self.assertIn("microdatos", report.failures()[0])
+        self.assertEqual(len(self._total()), 105)
+        self.assertEqual(self._detalle(), [])
+
+    def test_aggregate_down_still_loads_detail(self):
+        def agg_caido(url):
+            if url == self.agg_url:
+                raise ConnectionError("timeout")
+            return self.blobs[url]
+        rep = report.Report("patentamientos", "test")
+        with mock.patch.object(run.mapping, "load", return_value=mapping.load()):
+            plan = run.ingest(None, rep, history=False, today=dt.date(2026, 11, 2),
+                              fetch_package=self.packages.__getitem__, fetch=agg_caido,
+                              verbose=False)
+        self.assertEqual(len(report.failures()), 1)
+        self.assertIn("agregado", report.failures()[0])
+        self.assertEqual(self._total(), {})
+        self.assertEqual(len(self._detalle()), (12 + 9) * 6)
+        self.assertTrue(all(p.parametros["agregado_dnrpa"] is None for p in plan))
 
     def test_old_zip_revision_does_not_flag_unread_years_as_gaps(self):
         # CKAN marca el ZIP de 2018 como rehecho hace poco: se leen 2018, 2025 y 2026, salteando
@@ -362,10 +476,13 @@ class IngestTest(unittest.TestCase):
             elif r["url"].endswith("-2025.zip"):
                 self.blobs[r["url"]] = anio(2025)
         self.packages[source.MICRO_PACKAGE] = micro
+        self.agg.update({d: 3 for d in run.window.month_range(dt.date(2018, 1, 1),
+                                                                dt.date(2018, 12, 1))})
+        self.blobs[self.agg_url] = _agg_csv(self.agg)
         rep, _ = self._ingest(dt.date(2026, 11, 2))
         self.assertEqual(report.failures(), [])
-        self.assertEqual(rep.counts["no_publicado"], 1)                # sólo 2026-10
-        meses = {k["key_vals"][1] for k in self.inserts}
+        self.assertEqual(rep.counts["no_publicado"], 2)                # sólo 2026-10 (total+det.)
+        meses = {k["key_vals"][1] for k in self._detalle()}
         self.assertEqual(len(meses), 12 + 12 + 9)
         self.assertFalse(any(2019 <= d.year <= 2024 for d in meses))
 
@@ -379,8 +496,9 @@ class IngestTest(unittest.TestCase):
         self.assertTrue(any("2026: CKAN no lista" in f for f in report.failures()))
 
     def test_current_month_is_ignored(self):
-        self._ingest(dt.date(2026, 9, 15))  # sep-2026 en curso: no se carga
+        self._ingest(dt.date(2026, 9, 15))  # sep-2026 en curso: no se carga (ni el total)
         self.assertFalse(any(k["key_vals"][1] == SEP for k in self.inserts))
+        self.assertIn(AGO, self._total())
         self.assertEqual(report.failures(), [])
 
     def test_unknown_over_threshold_fails_run_and_skips_month(self):
@@ -389,8 +507,9 @@ class IngestTest(unittest.TestCase):
         fallas = report.failures()
         self.assertEqual(len(fallas), 1)
         self.assertIn("2026-09", fallas[0])
-        self.assertFalse(any(k["key_vals"][1] == SEP for k in self.inserts))
-        self.assertTrue(any(k["key_vals"][1] == AGO for k in self.inserts))
+        self.assertFalse(any(k["key_vals"][1] == SEP for k in self._detalle()))
+        self.assertTrue(any(k["key_vals"][1] == AGO for k in self._detalle()))
+        self.assertIn(SEP, self._total())          # el total no depende de la clasificación
 
     def test_source_down_is_a_failure(self):
         def caida(_):
@@ -400,7 +519,7 @@ class IngestTest(unittest.TestCase):
         plan = run.ingest(None, rep, history=False, today=dt.date(2026, 11, 2),
                           fetch_package=caida, fetch=caida)
         self.assertIsNone(plan)
-        self.assertEqual(len(report.failures()), 1)
+        self.assertEqual(len(report.failures()), 2)   # agregado y microdatos
 
 
 class FakeConn:
@@ -449,27 +568,64 @@ class FakeConn:
         return [e[1] for e in self.log if e[0] == "execute"]
 
 
-def _full_coverage(hasta=dt.date(2018, 3, 1)):
-    meses = set(run.window.month_range(config.HISTORY_START, hasta))
-    return {s: set(meses) for s in config.SERIES}
+def _full_coverage(hasta=dt.date(2018, 3, 1), hasta_detalle=None):
+    """Cobertura DNRPA completa: total_mercado hasta `hasta`, detalle hasta `hasta_detalle`."""
+    total = set(run.window.month_range(config.HISTORY_START, hasta))
+    det = set(run.window.month_range(config.HISTORY_START, hasta_detalle or hasta))
+    cov = {s: set(det) for s in config.DETALLE}
+    cov[config.MAIN_SERIE] = total
+    return cov
 
 
 class CoverageTest(unittest.TestCase):
     def test_full_coverage_has_no_gaps(self):
-        ultimo, faltan = run.coverage_gaps(_full_coverage())
-        self.assertEqual(ultimo, dt.date(2018, 3, 1))
-        self.assertEqual(faltan, {})
+        cob = run.coverage_gaps(_full_coverage())
+        self.assertEqual(cob.ultimo_total, dt.date(2018, 3, 1))
+        self.assertEqual(cob.ultimo_detalle, dt.date(2018, 3, 1))
+        self.assertEqual(cob.faltan, {})
+        self.assertFalse(cob.vacia)
+
+    def test_detail_shorter_than_total_is_not_a_gap(self):
+        cob = run.coverage_gaps(_full_coverage(dt.date(2018, 4, 1), dt.date(2018, 2, 1)))
+        self.assertEqual(cob.ultimo_total, dt.date(2018, 4, 1))
+        self.assertEqual(cob.ultimo_detalle, dt.date(2018, 2, 1))
+        self.assertEqual(cob.faltan, {})
 
     def test_gap_and_missing_series_are_reported(self):
         cov = _full_coverage()
         cov["autos"].discard(dt.date(2018, 2, 1))
+        cov["total_mercado"].discard(dt.date(2018, 2, 1))
         del cov["otros_pesados"]
-        _, faltan = run.coverage_gaps(cov)
+        faltan = run.coverage_gaps(cov).faltan
         self.assertEqual(faltan["autos"], [dt.date(2018, 2, 1)])
+        self.assertEqual(faltan["total_mercado"], [dt.date(2018, 2, 1)])
         self.assertEqual(len(faltan["otros_pesados"]), 3)
 
     def test_no_dnrpa_rows(self):
-        self.assertEqual(run.coverage_gaps({}), (None, {}))
+        self.assertTrue(run.coverage_gaps({}).vacia)
+        # detalle del microdato sin el total del agregado (regla vieja): falta load-history
+        cov = _full_coverage()
+        del cov["total_mercado"]
+        self.assertTrue(run.coverage_gaps(cov).vacia)
+
+    def test_dnrpa_months_counts_each_series_only_with_its_own_source(self):
+        conn = FakeConn()
+        run.dnrpa_months(conn)
+        sql = conn.sqls()[0]
+        self.assertIn(config.fuente_esperada_sql(), sql)
+        self.assertIn(f"when serie = 'total_mercado' then '{config.FUENTE_AGREGADO}'",
+                      config.fuente_esperada_sql())
+        self.assertEqual(config.fuente_esperada("total_mercado"), config.FUENTE_AGREGADO)
+        self.assertEqual(config.fuente_esperada("autos"), config.FUENTE_MICRO)
+
+    def test_purgable_is_only_non_dnrpa_detail_after_last_microdata_month(self):
+        cob = run.coverage_gaps(_full_coverage(dt.date(2018, 4, 1), dt.date(2018, 3, 1)))
+        abr, mar = dt.date(2018, 4, 1), dt.date(2018, 3, 1)
+        self.assertTrue(run.es_purgable(("autos", abr, "Informe SIOMAA"), cob))
+        self.assertTrue(run.es_purgable(("autos", abr, None), cob))
+        self.assertFalse(run.es_purgable(("autos", mar, "Informe SIOMAA"), cob))
+        self.assertFalse(run.es_purgable(("total_mercado", abr, "Informe SIOMAA"), cob))
+        self.assertFalse(run.es_purgable(("autos", abr, config.FUENTE_AGREGADO), cob))
 
     def test_collect_drops_rows_outside_the_resource_period(self):
         header, rows = _sample_rows()
@@ -505,7 +661,7 @@ class RunGuardTest(unittest.TestCase):
             if sql == run.DESEST_PREVIA_SQL:
                 return [(d,) for d in desest_viejas]
             if config.ACTUAL_VIEW in sql:
-                return [(d,) for d in otras]
+                return list(otras)
             return []
         conn = FakeConn(responder)
         with mock.patch.object(run, "dnrpa_months", return_value=cov):
@@ -520,21 +676,44 @@ class RunGuardTest(unittest.TestCase):
         problemas, _ = self._guard({})
         self.assertIn("load-history", problemas[0])
 
+    def test_guard_blocks_detail_without_aggregate_total(self):
+        cov = _full_coverage()
+        del cov["total_mercado"]       # sólo el total_mercado viejo del microdato
+        problemas, _ = self._guard(cov)
+        self.assertEqual(len(problemas), 1)
+        self.assertIn("agregado", problemas[0])
+        self.assertIn("load-history", problemas[0])
+
+    def test_guard_ok_with_detail_shorter_than_total(self):
+        problemas, _ = self._guard(_full_coverage(dt.date(2018, 4, 1), dt.date(2018, 3, 1)))
+        self.assertEqual(problemas, [])
+
     def test_guard_blocks_partial_load(self):
         cov = _full_coverage()
         cov["autos"].discard(dt.date(2018, 2, 1))
         problemas, _ = self._guard(cov)
         self.assertTrue(any(p.startswith("autos:") for p in problemas))
 
-    def test_guard_blocks_siomaa_october_after_last_dnrpa_month_without_desest(self):
-        # cobertura DNRPA completa hasta 2018-03, ninguna desest, y un "octubre" SIOMAA vigente
-        # DESPUÉS del último mes DNRPA: igual bloquea (como load-history y purge_siomaa)
-        problemas, _ = self._guard(_full_coverage(), otras=[dt.date(2018, 4, 1)])
+    def test_guard_blocks_siomaa_detail_after_last_microdata_month_until_purge(self):
+        # total del agregado hasta 2018-04, detalle hasta 2018-03 y el detalle de 2018-04 todavía
+        # SIOMAA vigente: bloquea, y el remedio es purge_siomaa (el detalle queda más corto)
+        cov = _full_coverage(dt.date(2018, 4, 1), dt.date(2018, 3, 1))
+        otras = [(s, dt.date(2018, 4, 1), "Informe SIOMAA") for s in config.DETALLE]
+        problemas, _ = self._guard(cov, otras=otras)
         self.assertEqual(len(problemas), 1)
-        self.assertIn("otra fuente", problemas[0])
+        self.assertIn("6 filas de detalle de otra fuente", problemas[0])
+        self.assertIn("purge_siomaa", problemas[0])
+
+    def test_guard_blocks_total_from_another_source(self):
+        # un total_mercado vigente del microdato (o de SIOMAA) no es la fuente esperada
+        problemas, _ = self._guard(_full_coverage(), otras=[
+            ("total_mercado", dt.date(2018, 2, 1), config.FUENTE_MICRO)])
+        self.assertEqual(len(problemas), 1)
+        self.assertIn("fuente DNRPA esperada", problemas[0])
 
     def test_guard_blocks_siomaa_current_rows_and_old_desest(self):
-        problemas, _ = self._guard(_full_coverage(), otras=[dt.date(2018, 2, 1)],
+        problemas, _ = self._guard(_full_coverage(),
+                                   otras=[("autos", dt.date(2018, 2, 1), "Informe SIOMAA")],
                                    desest_viejas=[dt.date(2022, 12, 1)])
         self.assertEqual(len(problemas), 2)
 
@@ -550,10 +729,13 @@ class RunGuardTest(unittest.TestCase):
         self.assertNotIn("desde", sql)
         self.assertIn("d.ingested_at < coalesce((select min(o.ingested_at)", sql)
         self.assertIn("'infinity'", sql)  # desest de un mes sin ningún observado DNRPA: vieja
+        # cada serie contra SU fuente: total_mercado contra el agregado, el detalle contra el
+        # microdato (un total desestacionalizado sobre el microdato queda como previo)
+        self.assertIn(config.fuente_esperada_sql("o.serie"), sql)
         conn = FakeConn()
         with conn.cursor() as cur:
             run.desest_previa_dnrpa(cur)
-        self.assertEqual(conn.log[0][2], (config.ESTADO, config.FUENTE))
+        self.assertEqual(conn.log[0][2], (config.ESTADO,))
 
     def test_run_refuses_while_guard_fails(self):
         conn = mock.Mock()
@@ -629,10 +811,22 @@ class LoadHistoryTest(unittest.TestCase):
         self.assertEqual(st.call_args[0][1], dt.datetime(2026, 11, 8, 12))
 
     def test_non_dnrpa_current_rows_block_x13(self):
-        _, rd, _ = self._main(obs=[("autos", dt.date(2026, 10, 1), "Informe SIOMAA")])
+        # total_mercado SIOMAA de un mes que el agregado todavía no trae: esperar, es falla
+        _, rd, _ = self._main(obs=[("total_mercado", dt.date(2026, 10, 1), "Informe SIOMAA")])
         rd.assert_not_called()
         self.assertEqual(len(report.failures()), 1)
         self.assertIn("2026-10", report.failures()[0])
+
+    def test_purgable_detail_skips_x13_without_failing(self):
+        # detalle SIOMAA después del último mes del microdato: no es falla; el paso siguiente
+        # es purge_siomaa + redesest, y X-13 no corre sobre una serie con dos fuentes
+        cov = _full_coverage(dt.date(2018, 4, 1), dt.date(2018, 3, 1))
+        obs = [(s, dt.date(2018, 4, 1), "Informe SIOMAA") for s in config.DETALLE]
+        with mock.patch("builtins.print") as pr:
+            _, rd, _ = self._main(obs=obs, cov=cov)
+        rd.assert_not_called()
+        self.assertEqual(report.failures(), [])
+        self.assertTrue(any("purge_siomaa" in str(c) for c in pr.call_args_list))
 
     def test_gap_blocks_x13(self):
         cov = _full_coverage()
@@ -655,10 +849,10 @@ class LoadHistoryTest(unittest.TestCase):
 
 
 class PurgeTest(unittest.TestCase):
-    def _conn(self, vigentes=0, posteriores=()):
+    def _conn(self, vigentes=(), posteriores=()):
         def responder(sql, params):
-            if sql.startswith("select count(*)") and config.ACTUAL_VIEW in sql:
-                return [(vigentes,)]
+            if sql.startswith("select serie, date, fuente") and config.ACTUAL_VIEW in sql:
+                return list(vigentes)
             if "date > %(ultimo)s" in sql:
                 return [(d,) for d in posteriores]
             if sql == run.DESEST_PREVIA_SQL:
@@ -677,10 +871,41 @@ class PurgeTest(unittest.TestCase):
         with mock.patch.object(purge_siomaa.run, "dnrpa_months", return_value=cov):
             self.assertTrue(purge_siomaa.check_preconditions(self._conn()))
         with mock.patch.object(purge_siomaa.run, "dnrpa_months", return_value=_full_coverage()):
-            self.assertTrue(purge_siomaa.check_preconditions(self._conn(vigentes=7)))
+            self.assertTrue(purge_siomaa.check_preconditions(self._conn(
+                vigentes=[("autos", dt.date(2018, 2, 1), "Informe SIOMAA")])))
             self.assertTrue(purge_siomaa.check_preconditions(
                 self._conn(posteriores=[dt.date(2018, 4, 1)])))
             self.assertEqual(purge_siomaa.check_preconditions(self._conn()), [])
+
+    def test_allows_purging_siomaa_detail_after_last_microdata_month(self):
+        # total del agregado hasta oct, detalle del microdato hasta sep, detalle de oct SIOMAA:
+        # se puede purgar (el detalle termina en sep). El total nunca se acorta.
+        cov = _full_coverage(dt.date(2018, 4, 1), dt.date(2018, 3, 1))
+        vig = [(s, dt.date(2018, 4, 1), "Informe SIOMAA") for s in config.DETALLE]
+        conn = self._conn(vigentes=vig)
+        with mock.patch.object(purge_siomaa.run, "dnrpa_months", return_value=cov):
+            self.assertEqual(purge_siomaa.check_preconditions(conn), [])
+        q = next((sql, p) for sql, p in ((e[1], e[2]) for e in conn.log if e[0] == "execute")
+                 if "date > %(ultimo)s" in sql)
+        self.assertIn("serie = %(total)s", q[0])                  # sólo el total se protege así
+        self.assertEqual(q[1]["ultimo"], dt.date(2018, 4, 1))     # contra el último del agregado
+
+    def test_refuses_siomaa_total_after_last_aggregate_month(self):
+        cov = _full_coverage(dt.date(2018, 4, 1), dt.date(2018, 3, 1))
+        with mock.patch.object(purge_siomaa.run, "dnrpa_months", return_value=cov):
+            motivos = purge_siomaa.check_preconditions(
+                self._conn(posteriores=[dt.date(2018, 5, 1)]))
+        self.assertEqual(len(motivos), 1)
+        self.assertIn("acortaría el total", motivos[0])
+
+    def test_both_dnrpa_sources_are_kept(self):
+        # el purge no borra ni el agregado ni el microdato (tampoco el total_mercado viejo del
+        # microdato, que queda como historia)
+        self.assertIn("fuente is distinct from %(micro)s", purge_siomaa.WHERE_OBS)
+        self.assertIn("fuente is distinct from %(agregado)s", purge_siomaa.WHERE_OBS)
+        self.assertIn("o.fuente in (%(micro)s, %(agregado)s)", purge_siomaa.WHERE_DESEST)
+        self.assertEqual(purge_siomaa.PARAMS, {"micro": config.FUENTE_MICRO,
+                                               "agregado": config.FUENTE_AGREGADO})
 
     def test_main_refuses_without_deleting(self):
         conn = self._conn()

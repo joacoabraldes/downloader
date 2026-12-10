@@ -1,19 +1,30 @@
-"""ETL incremental de patentamientos 4W (microdatos DNRPA).
+"""ETL incremental de patentamientos 4W (DNRPA: agregado + microdatos).
+
+Regla de fuentes (README *La fuente de patentamientos*):
+  - `total_mercado` = agregado de inscripciones iniciales de la DNRPA (total país), en TODO el
+    histórico, con `fuente = config.FUENTE_AGREGADO`;
+  - las 6 series de detalle = microdatos clasificados con el mapeo, `fuente = config.FUENTE_MICRO`.
+  Un mes que está en el agregado y todavía no en el microdato carga sólo total_mercado; el
+  detalle de ese mes es "no publicado", no una falla.
 
 Cada corrida:
-  1. descubre por la API de CKAN los recursos de microdatos y el agregado de control;
-  2. relee el año corriente y el anterior (más cualquier ZIP viejo que CKAN marque como
+  1. descubre por la API de CKAN el agregado y los recursos de microdatos (si uno de los dos
+     falla, el otro se carga igual y la corrida falla);
+  2. total_mercado: snapshotea todos los meses del agregado desde `config.HISTORY_START` (el
+     agregado es un solo CSV con todo el histórico: así una revisión vieja también entra);
+  3. detalle: relee el año corriente y el anterior (más cualquier ZIP viejo que CKAN marque como
      modificado hace poco, ver `years_to_read`): la DNRPA rehace archivos ya publicados;
-  3. cuenta y clasifica las filas con `mapping.toml` / `mapping_types.csv`;
-  4. controla cada mes contra el agregado de la DNRPA y contra el umbral de tipos desconocidos;
-  5. snapshotea las 7 series con `insert_if_changed` (estado='definitivo', `fuente` fija y en
-     `parametros` la URL del recurso + la versión del mapeo). Una revisión de la DNRPA queda
-     como snapshot nuevo; si nada cambió, no se escribe nada;
-  6. si hubo datos nuevos o revisados, desestacionaliza (X-13).
+  4. cuenta y clasifica las filas con `mapping.toml` / `mapping_types.csv`;
+  5. controla cada mes del detalle contra el agregado (conteo de filas y brecha del detalle) y
+     contra el umbral de tipos desconocidos;
+  6. snapshotea con `insert_if_changed` (estado='definitivo', `fuente` fija por recurso y en
+     `parametros` la URL del recurso, y en el detalle la versión del mapeo). Una revisión de la
+     DNRPA queda como snapshot nuevo; si nada cambió, no se escribe nada;
+  7. si hubo datos nuevos o revisados, desestacionaliza (X-13): cada serie hasta su último mes.
 
-Rezago: el microdato de un mes sale ~1 semana después del cierre, y llegó a tardar 5-10
-semanas. Un mes que todavía no está es "no publicado" (no falla); un mes que falta ANTES del
-último publicado es un hueco y sí falla.
+Rezago: el agregado sale ~2 días después del cierre del mes; el microdato ~1 semana, y llegó a
+tardar 5-10 semanas. Un mes que todavía no está es "no publicado" (no falla); un mes que falta
+ANTES del último publicado del mismo recurso es un hueco y sí falla.
 
 El histórico completo (2018-01 en adelante) se recarga con
 `python -m etl patentamientos load-history` (ver load_history.py).
@@ -114,7 +125,10 @@ def collect(resources, years, *, fetch=source.download):
 
 
 def build_plan(results: dict, origen: dict, agg: dict, m: mapping.Mapping) -> list[MonthPlan]:
-    """Decide mes por mes si se carga, con los controles de desconocidos y del agregado."""
+    """Decide mes por mes si se carga el DETALLE, con los controles de desconocidos y del agregado.
+
+    `agg` es el agregado ({mes: total}) o {} si no se pudo bajar (cada mes queda con aviso).
+    """
     plan = []
     for month in sorted(results):
         res = results[month]
@@ -145,14 +159,27 @@ def build_plan(results: dict, origen: dict, agg: dict, m: mapping.Mapping) -> li
             elif abs(desvio) > config.AGG_AVISO:
                 p.avisos.append(f"AVISO filas {res.filas} vs agregado DNRPA {total_agg} "
                                 f"({desvio:+.2%})")
+        # 3) Brecha del detalle (suma de segmentos) contra el agregado: no es error de conteo
+        #    (lo de arriba) sino los tipos excluidos; sólo se avisa fuera de la banda medida.
+        p.series = res.series()
+        total_detalle = p.series[config.MAIN_SERIE]
+        brecha = None
+        if total_agg and total_detalle:
+            brecha = total_agg / total_detalle - 1
+            if (not config.BRECHA_MIN <= brecha <= config.BRECHA_MAX
+                    and month not in config.AGG_EXCEPCIONES):
+                p.avisos.append(f"AVISO brecha detalle vs agregado {brecha:+.2%} (suma de "
+                                f"segmentos {total_detalle}, agregado {total_agg}; banda medida "
+                                f"{config.BRECHA_MIN:+.1%}..{config.BRECHA_MAX:+.1%})")
         p.load = not p.errores
         r = origen[month]
-        p.series = res.series()
         p.parametros = {
             "url": r.url, "recurso": r.name, "recurso_modificado": r.last_modified,
             "mapeo_version": m.version, "filas": res.filas, "excluidas": res.excluidas,
             "desconocidas": res.desconocidas, "agregado_dnrpa": total_agg,
             "desvio_agregado": None if desvio is None else round(desvio, 6),
+            "total_detalle": total_detalle,
+            "brecha_agregado": None if brecha is None else round(brecha, 6),
         }
         plan.append(p)
     return plan
@@ -180,67 +207,112 @@ def missing_months(published, first: dt.date, last: dt.date, years=None):
     return no_pub, huecos
 
 
-def _non_dnrpa_keys(conn) -> set:
-    """(serie, date) cuya fila vigente en _actual NO es de la DNRPA (p.ej. SIOMAA).
+def vigentes_otra_fuente(conn) -> list:
+    """(serie, date, fuente) vigentes en _actual cuya fuente NO es la esperada para la serie.
 
-    Para esas claves se fuerza el insert: si el valor DNRPA coincidiera con el de SIOMAA,
-    insert_if_changed diría "sin_cambios" y la fila vigente seguiría rotulada como SIOMAA.
+    Esperada = `config.fuente_esperada`: agregado para total_mercado, microdato para el detalle.
+    Incluye SIOMAA y también un total_mercado vigente del microdato (anterior a esta regla).
     """
     with conn.cursor() as cur:
-        cur.execute(f"select serie, date from {config.ACTUAL_VIEW} "
-                    f"where fuente is distinct from %s", (config.FUENTE,))
-        return {(s, d) for s, d in cur.fetchall()}
+        cur.execute(f"select serie, date, fuente from {config.ACTUAL_VIEW} "
+                    f"where fuente is distinct from {config.fuente_esperada_sql()} "
+                    f"order by date, serie")
+        return cur.fetchall()
+
+
+def _keys_otra_fuente(conn) -> set:
+    """(serie, date) cuya fila vigente en _actual no es de la fuente DNRPA esperada.
+
+    Para esas claves se fuerza el insert: si el valor nuevo coincidiera con el vigente,
+    insert_if_changed diría "sin_cambios" y la fila vigente seguiría con la fuente vieja.
+    """
+    return {(s, d) for s, d, _ in vigentes_otra_fuente(conn)}
 
 
 def dnrpa_months(conn) -> dict[str, set]:
-    """{serie: meses con al menos un snapshot DNRPA observado} (cualquier ingested_at)."""
+    """{serie: meses con al menos un snapshot observado de SU fuente DNRPA} (cualquier ingested_at).
+
+    total_mercado cuenta sólo filas del agregado; el detalle, sólo filas del microdato. Un
+    total_mercado del microdato (regla vieja) no cubre nada.
+    """
     with conn.cursor() as cur:
         cur.execute(f"select distinct serie, date from {config.TABLE} "
-                    f"where fuente = %s and estado = %s", (config.FUENTE, config.ESTADO))
+                    f"where estado = %s and fuente = {config.fuente_esperada_sql()}",
+                    (config.ESTADO,))
         out: dict[str, set] = {}
         for serie, d in cur.fetchall():
             out.setdefault(serie, set()).add(d)
         return out
 
 
-def coverage_gaps(months: dict[str, set], start: dt.date = config.HISTORY_START):
-    """(último mes DNRPA, {serie: meses faltantes}) para las 7 series de `start` a ese mes.
+@dataclass
+class Cobertura:
+    """Cobertura DNRPA por serie: cada recurso tiene su propio último mes."""
+    ultimo_total: dt.date | None      # último mes de total_mercado (agregado)
+    ultimo_detalle: dt.date | None    # último mes del detalle (microdato)
+    faltan: dict                      # {serie: [meses faltantes]}
 
-    Sin ninguna fila DNRPA devuelve (None, {}): el llamador lo trata como "falta load-history".
+    @property
+    def vacia(self) -> bool:
+        return self.ultimo_total is None or self.ultimo_detalle is None
+
+
+def coverage_gaps(months: dict[str, set], start: dt.date = config.HISTORY_START) -> Cobertura:
+    """Huecos de cada serie de `start` al último mes de SU recurso.
+
+    total_mercado se controla hasta su último mes del agregado; las 6 de detalle, hasta el último
+    mes del microdato (el mismo para las 6). Que el detalle termine antes que el total NO es un
+    hueco: el microdato sale después que el agregado. Sin filas de alguno de los dos recursos,
+    `vacia` (el llamador lo trata como "falta load-history").
     """
-    todas = set().union(*months.values()) if months else set()
-    if not todas:
-        return None, {}
-    ultimo = max(todas)
-    esperado = set(window.month_range(start, ultimo))
+    total = months.get(config.MAIN_SERIE, set())
+    detalle = set().union(*(months.get(s, set()) for s in config.DETALLE))
+    ultimo_total = max(total) if total else None
+    ultimo_detalle = max(detalle) if detalle else None
     faltan = {}
     for serie in config.SERIES:
-        f = sorted(esperado - months.get(serie, set()))
+        ultimo = ultimo_total if serie == config.MAIN_SERIE else ultimo_detalle
+        if ultimo is None:
+            continue
+        f = sorted(set(window.month_range(start, ultimo)) - months.get(serie, set()))
         if f:
             faltan[serie] = f
-    return ultimo, faltan
+    return Cobertura(ultimo_total, ultimo_detalle, faltan)
+
+
+def es_purgable(fila, cob: Cobertura) -> bool:
+    """Una fila vigente de otra fuente que purge_siomaa puede borrar sin dejar hueco.
+
+    Sólo una serie de DETALLE, de una fuente que no es la DNRPA (SIOMAA), posterior al último mes
+    del microdato: el detalle termina antes y está bien. total_mercado nunca se acorta.
+    """
+    serie, date, fuente = fila
+    return (serie in config.DETALLE and fuente not in config.FUENTES_DNRPA
+            and cob.ultimo_detalle is not None and date > cob.ultimo_detalle)
 
 
 # Desest que NO sale de un ajuste sobre la serie DNRPA: la fila de (serie, mes) es más vieja que
-# el primer snapshot DNRPA de ese mes, o el mes no tiene ningún observado DNRPA. X-13 lee
+# el primer snapshot de la fuente DNRPA esperada de ese mes (agregado para total_mercado,
+# microdato para el detalle), o el mes no tiene ningún observado de esa fuente. X-13 lee
 # `_actual` y su UPSERT reescribe `ingested_at` de todas las fechas que ajusta, así que una
-# desest posterior al primer DNRPA de su mes se calculó con ese mes ya DNRPA en `_actual`. Las
-# del ajuste SIOMAA son anteriores a load-history. No depende de `start` del cuadro X-13
-# (series_desest.toml): cambiarlo y correr redesest no dispara la guarda. Es `<` estricto: un
+# desest posterior al primer snapshot de su mes se calculó con ese mes ya DNRPA en `_actual`. Las
+# del ajuste SIOMAA son anteriores a load-history, y las de total_mercado ajustadas sobre el
+# microdato son anteriores a su primer snapshot del agregado. No depende de `start` del cuadro
+# X-13 (series_desest.toml): cambiarlo y correr redesest no dispara la guarda. Es `<` estricto: un
 # `run` que inserta el mes y lo desestacionaliza en la misma transacción deja los dos con el
 # mismo now(). Una revisión posterior de la DNRPA no mueve el primer snapshot, así que un X-13
 # fallido después de una revisión no traba la guarda.
 DESEST_PREVIA_SQL = (
     f"select d.date from {config.TABLE} d where d.estado = 'desestacionalizado' "
     f"and d.ingested_at < coalesce((select min(o.ingested_at) from {config.TABLE} o "
-    f"where o.serie = d.serie and o.date = d.date and o.estado = %s and o.fuente = %s), "
-    f"'infinity')"
+    f"where o.serie = d.serie and o.date = d.date and o.estado = %s "
+    f"and o.fuente = {config.fuente_esperada_sql('o.serie')}), 'infinity')"
 )
 
 
 def desest_previa_dnrpa(cur) -> list:
     """Fechas (una por fila) de desest que no salen de un ajuste DNRPA (ver DESEST_PREVIA_SQL)."""
-    cur.execute(DESEST_PREVIA_SQL, (config.ESTADO, config.FUENTE))
+    cur.execute(DESEST_PREVIA_SQL, (config.ESTADO,))
     return [r[0] for r in cur.fetchall()]
 
 
@@ -254,30 +326,41 @@ def guard_problems(conn) -> list[str]:
     """Motivos por los que el histórico vigente todavía NO es una serie DNRPA completa.
 
     Lista vacía = se puede cargar el incremental. Se exige:
-      1. filas DNRPA en las 7 series para todos los meses de `config.HISTORY_START` al último
-         mes DNRPA, sin huecos (un load-history que quedó a medias no pasa);
-      2. ninguna fila vigente en _actual de otra fuente, en NINGUNA fecha (igual que
-         load-history y purge_siomaa: un octubre SIOMAA posterior al último mes DNRPA también
-         bloquea);
+      1. total_mercado del agregado sin huecos de `config.HISTORY_START` a su último mes, y las 6
+         de detalle del microdato sin huecos de `config.HISTORY_START` al último mes del
+         microdato (un load-history que quedó a medias no pasa). Que el detalle termine antes
+         que el total está bien;
+      2. ninguna fila vigente en _actual que no sea de la fuente DNRPA esperada de su serie, en
+         NINGUNA fecha (igual que load-history y purge_siomaa). Un detalle SIOMAA posterior al
+         último mes del microdato también bloquea, pero se resuelve con purge_siomaa (el detalle
+         queda más corto); un total_mercado de otra fuente, con load-history;
       3. ninguna desest anterior a la serie DNRPA (`desest_previa_dnrpa`): la vigente tiene que
          venir de un X-13 corrido con el mes ya DNRPA en _actual (load-history o redesest).
     Sin esto, cargar sólo la ventana del incremental dejaría la serie con dos fuentes y un salto
-    de nivel (~1,2%) en el medio, y X-13 lo ajustaría así.
+    de nivel en el medio, y X-13 lo ajustaría así.
     """
     problemas = []
-    ultimo, faltan = coverage_gaps(dnrpa_months(conn))
-    if ultimo is None:
-        return ["no hay ninguna fila DNRPA: falta `python -m etl patentamientos load-history`"]
-    for serie, meses in faltan.items():
+    cob = coverage_gaps(dnrpa_months(conn))
+    if cob.vacia:
+        falta = [n for n, u in (("total_mercado del agregado", cob.ultimo_total),
+                                ("detalle del microdato", cob.ultimo_detalle)) if u is None]
+        return [f"no hay filas DNRPA de {' ni de '.join(falta)}: falta "
+                f"`python -m etl patentamientos load-history`"]
+    for serie, meses in cob.faltan.items():
         problemas.append(f"{serie}: faltan meses DNRPA {_meses(meses)}")
+    otras = vigentes_otra_fuente(conn)
+    purgables = [f for f in otras if es_purgable(f, cob)]
+    resto = [f for f in otras if not es_purgable(f, cob)]
     with conn.cursor() as cur:
-        cur.execute(f"select date from {config.ACTUAL_VIEW} "
-                    f"where fuente is distinct from %s", (config.FUENTE,))
-        otras = [r[0] for r in cur.fetchall()]
         viejas = desest_previa_dnrpa(cur)
-    if otras:
-        problemas.append(f"{len(otras)} filas vigentes en _actual de otra fuente "
-                         f"({_meses(set(otras))})")
+    if resto:
+        problemas.append(f"{len(resto)} filas vigentes en _actual que no son de la fuente DNRPA "
+                         f"esperada ({_meses({f[1] for f in resto})})")
+    if purgables:
+        problemas.append(f"{len(purgables)} filas de detalle de otra fuente después del último "
+                         f"mes del microdato ({cob.ultimo_detalle:%Y-%m}): falta `python -m "
+                         f"etl.datasets.patentamientos.purge_siomaa --yes` "
+                         f"({_meses({f[1] for f in purgables})})")
     if viejas:
         problemas.append(f"{len(viejas)} filas desest anteriores a la serie DNRPA (falta "
                          f"`python -m etl redesest patentamientos`) ({_meses(set(viejas))})")
@@ -287,8 +370,12 @@ def guard_problems(conn) -> list[str]:
 def run_desest(conn, rep, *, keep_dir=None) -> list[dict]:
     """X-13 de las 7 series. En este dataset un salteo por huecos o serie corta es FALLA.
 
-    El núcleo lo trata como salteo por diseño, pero acá significa que la serie DNRPA quedó
-    incompleta, y entonces la desest vieja seguiría vigente para esas fechas sin aviso. El
+    Cada serie se ajusta hasta su propio último mes (el job filtra por `serie`): total_mercado
+    hasta el último mes del agregado, el detalle hasta el último del microdato. Que el detalle
+    sea más corto no es un salteo ni una falla.
+
+    El núcleo trata los huecos como salteo por diseño, pero acá significa que la serie DNRPA
+    quedó incompleta, y entonces la desest vieja seguiría vigente para esas fechas sin aviso. El
     salteo por falta de X-13 (`X13PATH`) sigue siendo un salteo, como en el resto del repo.
     """
     resultados = []
@@ -307,23 +394,83 @@ def run_desest(conn, rep, *, keep_dir=None) -> list[dict]:
     return resultados
 
 
+def load_total(conn, rep, agg: dict, agg_res: source.Resource, *, mes_actual: dt.date,
+               forzar: set, force: bool, verbose: bool) -> None:
+    """total_mercado desde el agregado: todos sus meses desde `config.HISTORY_START`.
+
+    Se snapshotea el histórico entero en cada corrida (un CSV, ~100 meses): una revisión vieja
+    de la DNRPA entra sola y, si nada cambió, `insert_if_changed` no escribe. Un mes que falta
+    antes del último del agregado es hueco (falla); después, no publicado.
+    """
+    params = {"url": agg_res.url, "recurso": agg_res.name,
+              "recurso_modificado": agg_res.last_modified}
+    meses = sorted(d for d in agg if config.HISTORY_START <= d < mes_actual)
+    for d in sorted(d for d in agg if d >= mes_actual):
+        rep.info(f"{d:%Y-%m}: mes en curso en el agregado, se ignora")
+    cambios = 0
+    for d in meses:
+        valor = float(agg[d])
+        status = db.insert_if_changed(
+            conn, table=config.TABLE, key_cols=config.KEY_COLS,
+            key_vals=[config.MAIN_SERIE, d], value_cols=config.VALUE_COLS,
+            row={"valor": valor}, estado=config.ESTADO, fuente=config.FUENTE_AGREGADO,
+            force=force or (config.MAIN_SERIE, d) in forzar,
+            extra={"parametros": Json(params)},
+        )
+        cambios += status in ("nuevo", "actualizado")
+        if verbose and status != "sin_cambios":
+            rep.item(f"{d:%Y-%m} {config.MAIN_SERIE:17}", status, valor=valor)
+        else:
+            rep.tally(status)
+    if meses:
+        rep.info(f"total_mercado (agregado): {meses[0]:%Y-%m}..{meses[-1]:%Y-%m}, "
+                 f"{len(meses)} meses, cambios={cambios}")
+    no_pub, huecos = missing_months(meses, config.HISTORY_START,
+                                    window.add_months(mes_actual, -1))
+    for d in huecos:
+        rep.note(d, "total_mercado: falta en el agregado (hueco antes de su último mes)",
+                 status="saltado", failure=True)
+    for d in no_pub:
+        rep.note(d, "total_mercado: no publicado en el agregado")
+
+
 def ingest(conn, rep, *, history: bool, force: bool = False, today: dt.date | None = None,
            fetch_package=source.fetch_package, fetch=source.download,
            verbose: bool = True) -> list[MonthPlan] | None:
-    """Baja, controla y carga. Devuelve el plan, o None si no se pudo ni empezar."""
+    """Baja, controla y carga. Devuelve el plan del detalle, o None si no se pudo cargar nada.
+
+    Agregado y microdatos son independientes: si uno falla (red, API, formato) es falla de la
+    corrida, pero el otro se carga igual. Sin agregado, el control del detalle queda con aviso.
+    """
     today = today or dt.date.today()
+    mes_actual = today.replace(day=1)
+    ultimo_cerrado = window.add_months(mes_actual, -1)
+    forzar = _keys_otra_fuente(conn)
+
+    # 1) Agregado -> total_mercado (y control del detalle).
+    agg: dict = {}
     try:
-        m = mapping.load()
-    except (OSError, mapping.MappingError) as e:
-        rep.error(f"mapeo: {e}")
-        return None
-    try:
-        resources = source.micro_resources(fetch_package(source.MICRO_PACKAGE))
         agg_res = source.aggregate_resource(fetch_package(source.AGG_PACKAGE))
         agg = source.read_aggregate(fetch(agg_res.url))
     except Exception as e:  # red caída, API o archivo con otra forma
-        rep.error(f"descubriendo recursos / agregado en datos.jus.gob.ar: {e}")
-        return None
+        rep.error(f"agregado DNRPA ({source.AGG_PACKAGE}): {e}. total_mercado no se cargó")
+        agg_res = None
+    if agg_res is not None:
+        rep.info(f"total_mercado: DNRPA agregado {agg_res.url.rsplit('/', 1)[-1]}")
+        load_total(conn, rep, agg, agg_res, mes_actual=mes_actual, forzar=forzar,
+                   force=force, verbose=verbose)
+
+    # 2) Microdatos -> las 6 series de detalle.
+    try:
+        m = mapping.load()
+    except (OSError, mapping.MappingError) as e:
+        rep.error(f"mapeo: {e}. El detalle no se cargó")
+        return None if agg_res is None else []
+    try:
+        resources = source.micro_resources(fetch_package(source.MICRO_PACKAGE))
+    except Exception as e:
+        rep.error(f"microdatos DNRPA ({source.MICRO_PACKAGE}): {e}. El detalle no se cargó")
+        return None if agg_res is None else []
 
     years = years_to_read(resources, today, history=history)
     if not history:
@@ -332,19 +479,17 @@ def ingest(conn, rep, *, history: bool, force: bool = False, today: dt.date | No
         esperados = {today.year - 1} | ({today.year} if today.month >= 4 else set())
         for y in sorted(esperados - {r.year for r in resources}):
             rep.error(f"{y}: CKAN no lista microdatos de ese año ({source.MICRO_PACKAGE})")
-    rep.info(f"fuente: DNRPA microdatos | mapeo {m.version} | años: "
-             f"{', '.join(map(str, years)) or '-'} | agregado: {agg_res.url.rsplit('/', 1)[-1]}")
+    rep.info(f"detalle: DNRPA microdatos | mapeo {m.version} | años: "
+             f"{', '.join(map(str, years)) or '-'}")
     try:
         counts, origen, fuera = collect(resources, years, fetch=fetch)
     except Exception as e:
         rep.error(f"bajando/leyendo microdatos: {e}")
-        return None
+        return None if agg_res is None else []
     for nombre, n in sorted(fuera.items()):
         rep.info(f"{nombre}: {n} filas fuera del período del archivo (o antes de "
                  f"{config.HISTORY_START:%Y-%m}), descartadas")
 
-    mes_actual = today.replace(day=1)
-    ultimo_cerrado = window.add_months(mes_actual, -1)
     en_curso = sorted(d for d in origen if d >= mes_actual)
     for d in en_curso:  # el mes en curso no puede estar completo
         rep.info(f"{d:%Y-%m}: mes en curso, se ignora")
@@ -361,21 +506,20 @@ def ingest(conn, rep, *, history: bool, force: bool = False, today: dt.date | No
     no_pub, huecos = missing_months(results.keys(), first, ultimo_cerrado,
                                     years=None if history else set(years))
 
-    forzar = _non_dnrpa_keys(conn)
     for p in plan:
         for a in p.avisos:
             rep.info(f"{p.month:%Y-%m}  {a}")
         if not p.load:
             for e in p.errores:
-                rep.note(p.month, f"NO SE CARGA: {e}", status="saltado", failure=True)
+                rep.note(p.month, f"detalle NO SE CARGA: {e}", status="saltado", failure=True)
             continue
         estados = []
-        for serie in config.SERIES:
+        for serie in config.DETALLE:
             valor = float(p.series[serie])
             status = db.insert_if_changed(
                 conn, table=config.TABLE, key_cols=config.KEY_COLS,
                 key_vals=[serie, p.month], value_cols=config.VALUE_COLS,
-                row={"valor": valor}, estado=config.ESTADO, fuente=config.FUENTE,
+                row={"valor": valor}, estado=config.ESTADO, fuente=config.FUENTE_MICRO,
                 force=force or (serie, p.month) in forzar,
                 extra={"parametros": Json(p.parametros)},
             )
@@ -386,19 +530,21 @@ def ingest(conn, rep, *, history: bool, force: bool = False, today: dt.date | No
                 estados.append(status)
         if not verbose:
             cambios = sum(s in ("nuevo", "actualizado") for s in estados)
-            rep.info(f"{p.month:%Y-%m}  total_mercado={p.series['total_mercado']}  "
-                     f"cambios={cambios}/7")
+            rep.info(f"{p.month:%Y-%m}  detalle (suma de segmentos)="
+                     f"{p.series[config.MAIN_SERIE]}  agregado={p.parametros['agregado_dnrpa']}"
+                     f"  cambios={cambios}/{len(config.DETALLE)}")
     for d in huecos:
-        rep.note(d, "falta en los microdatos (hueco antes del último mes publicado)",
+        rep.note(d, "detalle: falta en los microdatos (hueco antes del último mes publicado)",
                  status="saltado", failure=True)
     for d in no_pub:
-        rep.note(d, "no publicado")
+        rep.note(d, "detalle: no publicado en los microdatos"
+                    + (" (total_mercado sí, del agregado)" if d in agg else ""))
     return plan
 
 
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(prog="etl patentamientos",
-                                 description="ETL patentamientos 4W (microdatos DNRPA)")
+                                 description="ETL patentamientos 4W (DNRPA: agregado + microdatos)")
     ap.add_argument("--force", action="store_true", help="insertar aunque no cambie")
     ap.add_argument("--no-desest", action="store_true",
                     help="saltear la desestacionalización X-13")

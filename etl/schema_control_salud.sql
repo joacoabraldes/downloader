@@ -58,7 +58,7 @@ with esperado(dataset, horas_max, dias_max_dato) as (values
     ('cemento',         530,  80),   -- cron 1-10   -> hueco max ~22 dias
                                      --   dato: edad del label al publicar 32-37 d (jun visto 03-jul, jul visto 07-ago)
     ('automotriz',      530, 105),   -- cron 1-10 desde el 14/08/2026 -> hueco max ~22 dias (del 10
-                                     --   al 1 del mes siguiente), igual que cemento y patentamientos
+                                     --   al 1 del mes siguiente), igual que cemento
                                      --   dato: edad del label al publicar 33 d (jun visto 04-jul) CON
                                      --   cron diario. Con la ventana 1-10 el umbral tiene que ser
                                      --   MAS grande, no mas chico: si ADEFA publica pasado el dia 10
@@ -68,9 +68,21 @@ with esperado(dataset, horas_max, dias_max_dato) as (values
                                      --   El respaldo por gacetillas NO ayuda a acortarlo: adelanta el
                                      --   dato solo si el ETL corre, y con esta ventana no corre entre
                                      --   el 11 y el 31.
-    ('patentamientos',  530,  80),   -- cron 1-10
-                                     --   dato: edad del label al publicar 31 d (jul visto 01-ago)
-    ('transferencias',  530,  75),   -- cron 1-10, igual que patentamientos -> hueco max ~22 dias
+    ('patentamientos',   80,  75),   -- cron DIARIO (0 13 * * *) desde el cambio a la DNRPA.
+                                     --   APLICAR (init-db) RECIEN cuando se cambie el cron: con la
+                                     --   ventana 1-10 vieja, 80 h daria SIN_CORRER del 14 al 31.
+                                     --   horas_max 80: igual que los otros diarios (bovinos, cot):
+                                     --   tolera ~2 corridas perdidas.
+                                     --   dato: `ultimo_dato` = max(date) de la tabla = el ultimo mes
+                                     --   de total_mercado, que sale del AGREGADO DNRPA (~2 dias
+                                     --   despues del cierre: oct-2026 visto el 02-nov -> label de 32
+                                     --   d). 32 + 31 de periodo + margen = 75, como transferencias
+                                     --   (misma DNRPA). ESTIMADO sobre una observacion.
+                                     --   OJO: el detalle (microdatos, 1 semana a 10 semanas de
+                                     --   rezago) termina antes y este control NO lo ve: un microdato
+                                     --   parado no pone DATO_VIEJO mientras el agregado avance.
+                                     --   (Con el microdato como fuente del total el umbral era 135.)
+    ('transferencias',  530,  75),   -- cron 1-10 -> hueco max ~22 dias
                                      --   dato: la DNRPA carga el mes apenas cierra -- agosto-2026
                                      --   ya estaba el 02-sep -> edad del label ~32 d. 32 + 31 de
                                      --   periodo + margen = 75.

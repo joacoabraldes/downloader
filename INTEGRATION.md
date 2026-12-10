@@ -789,7 +789,7 @@ order by date_informe desc limit 5;
 >
 > **Los tres datasets de autos NO se solapan y se pueden sumar o mirar juntos sin miedo:**
 > `automotriz` es producción/ventas/exportación de **fábrica** (ADEFA), `patentamientos` son
-> registraciones de **0km** (SIOMAA; microdatos DNRPA tras la recarga pendiente) y `transferencias` es el mercado de **usados** — cambio de
+> registraciones de **0km** (DNRPA: el total del agregado, el detalle de los microdatos) y `transferencias` es el mercado de **usados** — cambio de
 > titular de un vehículo que ya estaba en el parque (DNRPA). Ojo con la unidad de `automotriz`:
 > sus `ventas` son mayoristas (fábrica a concesionario), no ventas al público. `transferencias`
 > es la única de las tres con histórico desde 1995.
@@ -1801,18 +1801,21 @@ where a.serie = 'autos' order by a.date;
 | Dataset | Qué mide | Fuente | Desde |
 |---|---|---|---|
 | `automotriz` | producción, ventas **mayoristas** y expo de **fábrica** | ADEFA | 1994-01 |
-| `patentamientos` | inscripciones iniciales **0km** | hoy SIOMAA; pasa a microdatos DNRPA con la recarga pendiente | 2022-01 (2018-01 tras la recarga) |
+| `patentamientos` | inscripciones iniciales **0km** | DNRPA: `total_mercado` del agregado, el detalle de los microdatos | 2018-01 |
 | `transferencias` | **usados**: cambio de titular | DNRPA | 1995-01 |
 
 Son universos distintos y se pueden mirar juntos sin contar dos veces. El ratio
 `transferencias / patentamientos` es la lectura clásica de cuántos usados se venden por cada 0km
-patentado, pero ojo con el arranque: hoy `patentamientos` empieza recién en 2022.
+patentado. `patentamientos` arranca en 2018-01.
 
-**Cambio de fuente pendiente.** El código ya lee los microdatos de la DNRPA, pero la base sigue con
-SIOMAA hasta que la DNRPA publique el microdato de octubre de 2026 (se espera ~2026-11-07). Ese
-día se recarga el histórico entero desde la DNRPA (2018-01..2026-10) y se purgan las filas de
-SIOMAA. El nivel DNRPA queda ~1,2-1,3% arriba del de SIOMAA; como la recarga es entera, no queda
-salto dentro de la serie. Hasta entonces el incremental no carga meses nuevos.
+**Dos recursos DNRPA, dos últimos meses.** `total_mercado` sale del **agregado** de la DNRPA (total
+país; `fuente = 'dnrpa agregado inscripciones iniciales'`) en todo el histórico, y las 6 series de
+detalle de los **microdatos** (`fuente = 'dnrpa inscripciones iniciales'`). El agregado sale antes
+(~2 días después del cierre; el microdato ~1 semana, a veces 5-10), así que **el detalle puede
+terminar uno o más meses antes que el total**: no asumas que las 7 series comparten la última
+fecha. El total queda ~0,4% arriba de la suma de los segmentos (incluye los tipos que el mapeo
+excluye: cuatriciclos, trailers, casas rodantes); por eso `autos_cl_cp + otros_pesados` no da
+exactamente `total_mercado`. SIOMAA se reemplazó y purgó el 2026-11-24.
 
 ### Tres cosas que hay que saber
 

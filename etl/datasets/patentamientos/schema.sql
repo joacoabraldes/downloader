@@ -3,11 +3,14 @@
 -- Modelo append-only: cada corrida inserta un snapshot nuevo con su ingested_at; nunca
 -- se pisa un dato.
 --
--- Fuente: microdatos de inscripciones iniciales de la DNRPA (2018-01 en adelante, fuente =
--- 'dnrpa inscripciones iniciales', URL del recurso y versión del mapeo en `parametros`).
--- Hasta la recarga pendiente (load-history -> purge_siomaa, ver README) la tabla tiene el
--- informe de SIOMAA (2022-01..2026-10). La recarga las tapa en _actual con 'definitivo' más
--- nuevos, y purge_siomaa las borra después, con backup.
+-- Fuente: DNRPA, 2018-01 en adelante (ver README *La fuente de patentamientos*):
+--   - total_mercado: agregado de inscripciones iniciales, fuente =
+--     'dnrpa agregado inscripciones iniciales';
+--   - las 6 de detalle: microdatos, fuente = 'dnrpa inscripciones iniciales' (URL del recurso y
+--     versión del mapeo en `parametros`). El detalle puede terminar antes que el total.
+-- El informe de SIOMAA (2022-01..2026-10) se tapó en _actual con 'definitivo' más nuevos y
+-- purge_siomaa lo borró el 2026-11-24, con backup. El total_mercado viejo del microdato
+-- (2018-01..2026-09) queda como historia: en _actual gana el del agregado.
 --
 -- Fuente distinta de `automotriz` (ADEFA = producción/ventas/expo de fábrica): acá son
 -- registraciones (patentamientos). Sólo se guardan las UNIDADES del mes por segmento.
@@ -20,7 +23,7 @@ create table if not exists etl_patentamientos (
   date        date   not null,                 -- primer día del mes del informe
   valor       double precision,                -- unidades patentadas en el mes
   estado      text,                            -- definitivo (DNRPA; una revisión es un snapshot nuevo) / NULL (histórico SIOMAA) / desestacionalizado (X-13)
-  fuente      text,                            -- 'dnrpa inscripciones iniciales' / informe SIOMAA (viejo) / 'census x13'
+  fuente      text,                            -- 'dnrpa agregado inscripciones iniciales' (total) / 'dnrpa inscripciones iniciales' (detalle) / informe SIOMAA (viejo) / 'census x13'
   parametros  jsonb,                           -- DNRPA: url, recurso, mapeo_version, control vs agregado; desest: corrida X-13
   ingested_at timestamptz not null default now()
 );

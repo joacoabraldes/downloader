@@ -171,7 +171,8 @@ daría falsa alarma **todos los meses**.
 | `estimaciones_mensual` | `ultimo_dato` = fecha del último informe mensual (mitad de mes) **(estimado, no medido)** | 1 mes | 45 |
 | `bcba_pas` | `ultimo_dato` = "Datos al" del último release (miércoles; el PAS sale el jueves) **(estimado, no medido)** | 1 semana | 17 |
 | `datos_gob` | por serie, 42-101 días (ver abajo) | 1 mes | por serie, 90-150 |
-| `patentamientos`, `cemento` | 31-37 días | 1 mes | 80 |
+| `cemento` | 31-37 días | 1 mes | 80 |
+| `patentamientos` | ~32 días: `ultimo_dato` es el último mes de `total_mercado`, que sale del **agregado** DNRPA; el detalle (microdatos) va atrás y este control no lo ve **(estimado, no medido)** | 1 mes | 75 (pendiente de `init-db`, ver `schema_control_salud.sql`) |
 | `automotriz` | 33 días, pero la ventana 1-10 puede atrasar la captura un mes entero | 1 mes | 105 |
 | `icc`, `icg` | ~24 días (publican **dentro** del mes) | 1 mes | 70 |
 | `granos`, `leche`, `bovinos`, `comex` | 42-50 días | 1 mes | 95 |
