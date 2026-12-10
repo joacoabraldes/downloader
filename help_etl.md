@@ -280,7 +280,12 @@ sus planillas del INDEC, fuente primaria desde el 2026-12-10 (apis.datos.gob.ar 
 contra los de la API: con la planilla caída y la API de respaldo atrasada, también salta la frescura.
 
 Con `smvm` la edad es negativa mientras el último mes fijado esté en el futuro. La alarma salta
-si, pasado el cronograma, no aparece el decreto siguiente.
+si, pasado el cronograma, no aparece el decreto siguiente. Desde el 2026-12-10 su primaria es la
+página del Consejo del Salario (apis.datos.gob.ar, su única fuente hasta entonces, está caída). El
+umbral se mantiene en 90: mide el calendario de las resoluciones, no el canal. La página corta en
+dic-2026 pero la base conserva hasta 2027-04 (de la API, confirmado contra el texto de la
+Res. 4/2026), así que la alarma salta a fines de jun-2027 si la página no muestra una resolución
+nueva.
 
 ## Detalle de una ejecución
 

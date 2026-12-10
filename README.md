@@ -122,12 +122,11 @@ dataset:
   desde los microdatos coincida con la planilla: da igual en 289 de 299 meses (±0,005); los 10
   restantes son diferencias históricas de la fuente y sólo se informan. Una falla del .dta no
   frena la carga de `icg`.
-- **datos_gob**: 22 series de organismos públicos, por **cinco fuentes con prioridad explícita**.
-  De la **API oficial de Series de Tiempo del Estado** (`apis.datos.gob.ar/series`) salen 5:
-  `isac` (construcción), `ipi_manufacturero`, `ventas_supermercados`, `ventas_centros_compras` y
-  `smvm`. Las otras 17 salen de **cuadros del organismo**. Para 10 de ellas la API es el
-  **respaldo** (entra sólo si el cuadro no estuvo, y no pisa lo que el cuadro ya escribió); las 7
-  del IPIM no tienen respaldo:
+- **datos_gob**: 22 series de organismos públicos, por **seis fuentes con prioridad explícita**.
+  Desde el 2026-12-10 las 22 salen de **cuadros del organismo**, y la **API oficial de Series de
+  Tiempo del Estado** (`apis.datos.gob.ar/series`, caída desde el 2026-12-05) no es primaria de
+  ninguna. Para 15 de ellas la API es el **respaldo** (entra sólo si el cuadro no estuvo, y no
+  pisa lo que el cuadro ya escribió); las 7 del IPIM no tienen respaldo:
   - las 5 aperturas del **índice de salarios** (`total`, `registrado`, `priv_registrado`,
     `publico`, `priv_no_registrado`), de un **CSV**
     (`indec.gob.ar/ftp/cuadros/sociedad/indice_salarios.csv`): la API va ~2 meses atrás, con
@@ -140,6 +139,12 @@ dataset:
   - `ripte`, del **PDF de la Secretaría de Trabajo** con la serie completa desde 1994-07, que se
     descubre en cada corrida desde `argentina.gob.ar/trabajo/seguridadsocial/ripte`: la API vació
     la serie en oct-2026;
+  - `smvm`, de la **página del Consejo del Salario** (`argentina.gob.ar/trabajo/consejodelsalario`,
+    HTML): titular y tabla de la resolución vigente (hoy la Res. 4/2026, sep..dic-2026, iguales al
+    peso a lo guardado). La página no muestra todo el cronograma (la resolución fija hasta
+    abr-2027), así que la API además **complementa** los meses posteriores al último de la página,
+    sin tocar los de la página; con la API caída eso es un aviso, no una falla. La historia
+    (1965..) ya está en la base: la página no la trae;
   - **IPIM** (precios mayoristas, SIPM), 7 aperturas —`ipim_nivel_general`, `ipim_nacionales`,
     `ipim_importados`, `ipim_primarios`, `ipim_manuf_energia`, `ipim_manufacturados` y
     `ipim_energia_electrica`—, **sólo** de la **API REST del INDEC**
@@ -633,9 +638,11 @@ jueves (día 17 al 24) y el ICG un lunes (día 22 al 28).
 # escrituras_caba: el Colegio de Escribanos publica entre el dia 22 y el 26 del mes siguiente
 # (medido sobre los ultimos 24 informes). Ventana 22-31, igual que icg.
 0  16 22-31     * * /home/jmt/dev/downloader/scripts/run_etl.sh escrituras_caba
-# datos_gob: 15 series de organismos distintos, cada uno con su calendario. Sin ventana; la
-# corrida son 9 requests a la API (7 series + las 2 desest oficiales de isac/ipi) mas 2 GET de
-# cuadros del INDEC (CSV del indice de salarios, XLS de balanza comercial), y es idempotente. Segunda pasada a las 17:30: INDEC publica
+# datos_gob: 22 series de organismos distintos, cada uno con su calendario. Sin ventana; la
+# corrida es 1 request a apis.datos.gob.ar (complemento de smvm; mas el respaldo de lo que un
+# cuadro no cubra), 8 a la API del INDEC (con token) y ~15 GET al sitio del INDEC y a Trabajo
+# (2 CSV, 4 planillas con 3 paginas de tema para descubrir el archivo, balanza, PDF del RIPTE,
+# pagina del SMVM), y es idempotente. Segunda pasada a las 17:30: INDEC publica
 # a las 16:00 y una sola pasada a las 15:45 deja el dato del dia para el dia habil siguiente.
 45 15 *         * * /home/jmt/dev/downloader/scripts/run_etl.sh datos_gob
 30 17 *         * * /home/jmt/dev/downloader/scripts/run_etl.sh datos_gob

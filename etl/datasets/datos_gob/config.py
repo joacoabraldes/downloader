@@ -223,7 +223,8 @@ SERIES_META = {
 # organismo. apis.datos.gob.ar puede ir semanas atrás del INDEC (expo/impo de julio: INDEC lo
 # publicó a mediados de agosto y la API lo trajo el 16-sep), así que una serie servida por la
 # API tiene que tolerar ese atraso o daría falsa alarma. Las que tienen un cuadro del INDEC como
-# primaria (SERIES_CSV, SERIES_XLS, SERIES_PDF) se miden contra el cuadro, y su umbral es más corto.
+# primaria (SERIES_CSV, SERIES_XLS, SERIES_PDF, SERIES_HTML) se miden contra el cuadro, y su umbral
+# es más corto.
 #
 # Sumar una serie a SERIES_META exige sumarla acá: `run.py` valida que estén las mismas.
 DIAS_MAX_DATO = {
@@ -274,6 +275,13 @@ DIAS_MAX_DATO = {
     # decreto siguiente. Observado: sep-2026 entró el 13-sep (12 d) junto con oct..abr-2027, y
     # antes ago-2026 llegó a tener ~43 d sin reemplazo. 43 + 31 + margen: la fijación se demora
     # cuando el Consejo del Salario no acuerda y el gobierno termina laudando por decreto.
+    # 2026-12-10, con la página del Consejo del Salario de primaria (ver SERIES_HTML): se
+    # mantiene. El umbral mide el calendario de las resoluciones, no el canal: el último mes
+    # fijado (hoy 2027-04, de la API, confirmado contra la Res. 4/2026) no cambia con la fuente.
+    # Con la API caída y la página cortando en dic-2026, la alarma salta a fines de jun-2027 si
+    # para entonces la página no muestra una resolución nueva. El atraso de la página respecto del
+    # Boletín Oficial todavía no se midió (la Res. 4/2026 salió el 02-sep; la API la trajo el
+    # 13-sep): medirlo con la próxima resolución.
     "smvm":                    90,
     # Índice de salarios: CSV del INDEC primario (ver SERIES_CSV). jun visto 10-sep -> 101 d, y es
     # COTA SUPERIOR: el CSV se sumó como fuente ese mismo día, así que jun pudo estar antes. El
@@ -648,15 +656,58 @@ PDF_POR_SERIE = {serie: nombre
                  for nombre, cuadro in SERIES_PDF.items()
                  for serie in cuadro["columnas"].values()}
 
-# serie -> `fuente`s que van por delante de la API de datos.gob.ar (API del INDEC, CSV, XLS o
-# PDF). Para las series sin id en esa API (`ipim_*`) es la ÚNICA fuente. Es un CONJUNTO porque `ipc_nacional` tiene dos (API del INDEC y su CSV de respaldo). Lo
+# Páginas HTML. Mismo papel que SERIES_PDF —fuente PRIMARIA, la API de respaldo—, hoy sólo para
+# `smvm`. Parser en `source_html.py` (qué se valida, en su docstring).
+#
+# POR QUÉ, el 2026-12-10: `smvm` salía SÓLO de apis.datos.gob.ar, caída desde el 2026-12-05
+# (Cloudflare 522 desde cualquier IP). La página del Consejo del Salario es del organismo que
+# fija el dato y publica la resolución vigente: titular con el primer mes del cronograma y una
+# tabla con los siguientes. Las resoluciones anteriores son sólo links (a una planilla de Google),
+# así que la página NO sirve para historia; no hace falta: la historia ya está en la base.
+#
+# Contra lo guardado en `etl_datos_gob_actual` (todo de la API), medido el 2026-12-10:
+#
+#     meses en la página      : 4 (2026-09..2026-12, Res. 4/2026), iguales al peso los 4
+#                               (383.800, 391.200, 398.800, 406.400)
+#     sólo en la base         : 2027-01..2027-04 (414.200, 422.000, 429.600, 437.000), de la API.
+#                               La página corta en diciembre, pero el texto de la Res. 4/2026 en
+#                               el Boletín Oficial (incisos a..h) fija sep-2026..abr-2027 y
+#                               confirma esos 4 montos: no son proyecciones de la API.
+#
+# `complemento_api`: la página no muestra todo el cronograma, así que con la página cubriendo la
+# serie igual se le pide a la API, pero SÓLO los meses posteriores al último de la página (y nunca
+# uno cuya fila vigente ya venga de la página). Si la API está caída es un aviso, no una falla:
+# la primaria ya cubrió la serie. Ver `_complemento_api` en run.py.
+#
+# `fuente` en la base es la página (fija); la resolución vigente y su link van al log.
+SERIES_HTML = {
+    "smvm": {
+        "url": "https://www.argentina.gob.ar/trabajo/consejodelsalario",
+        "seccion": "Resoluciones del Salario Mínimo, Vital y Móvil",
+        "titular": "Salario Mínimo Vital y Móvil",
+        "encabezados": ["Fecha", "Salario Mínimo, Vital y Móvil",
+                        "Prestación por Desempleo monto mínimo",
+                        "Prestación por Desempleo monto máximo"],
+        # encabezado exacto de la columna -> serie nuestra
+        "columnas": {"Salario Mínimo, Vital y Móvil": "smvm"},
+        "complemento_api": True,
+    },
+}
+
+HTML_POR_SERIE = {serie: nombre
+                  for nombre, cuadro in SERIES_HTML.items()
+                  for serie in cuadro["columnas"].values()}
+
+# serie -> `fuente`s que van por delante de la API de datos.gob.ar (API del INDEC, CSV, XLS, PDF
+# o HTML). Para las series sin id en esa API (`ipim_*`) es la ÚNICA fuente. Es un CONJUNTO porque `ipc_nacional` tiene dos (API del INDEC y su CSV de respaldo). Lo
 # usa run.py para no pisar con la API de datos.gob.ar lo que ya escribió una fuente primaria.
 CUADRO_POR_SERIE: dict[str, frozenset[str]] = {}
 for _serie, _url in [
         *((s, SERIES_INDEC_API[n]["url"]) for s, n in INDEC_API_POR_SERIE.items()),
         *((s, SERIES_CSV[n]["url"]) for s, n in CSV_POR_SERIE.items()),
         *((s, SERIES_XLS[n]["url"]) for s, n in XLS_POR_SERIE.items()),
-        *((s, SERIES_PDF[n]["url"]) for s, n in PDF_POR_SERIE.items())]:
+        *((s, SERIES_PDF[n]["url"]) for s, n in PDF_POR_SERIE.items()),
+        *((s, SERIES_HTML[n]["url"]) for s, n in HTML_POR_SERIE.items())]:
     CUADRO_POR_SERIE[_serie] = CUADRO_POR_SERIE.get(_serie, frozenset()) | {_url}
 del _serie, _url
 

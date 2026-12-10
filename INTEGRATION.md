@@ -1120,6 +1120,20 @@ vista trae el nombre y la unidad ya unidos.
 > | CSV `indec.gob.ar/ftp/cuadros/sociedad/indice_salarios.csv` | las cinco `indice_salarios_*` |
 > | CSV `indec.gob.ar/ftp/cuadros/economia/serie_ipc_divisiones.csv` | `ipc_nacional` (respaldo de la API del INDEC) |
 > | XLS `indec.gob.ar/ftp/cuadros/economia/balanmensual.xls` | `expo_total`, `impo_total`, `saldo_total` |
+> | XLS `sh_isac_<año>.xls`, Cuadro 1 (desde 2026-12-10) | `isac` y su desest oficial |
+> | XLS `sh_ipi_manufacturero_<año>.xls`, Cuadro 1 (desde 2026-12-10) | `ipi_manufacturero` y su desest oficial |
+> | XLSX `serie_supermercados.xlsx`, Cuadro 3 (desde 2026-12-10) | `ventas_supermercados` |
+> | XLS `sh_compras_<mes>_<aa>.xls`, CuadroWEB_3 (desde 2026-12-10) | `ventas_centros_compras` |
+> | PDF de la Secretaría de Trabajo (`argentina.gob.ar/trabajo/seguridadsocial/ripte`) | `ripte` |
+> | HTML del Consejo del Salario (`argentina.gob.ar/trabajo/consejodelsalario`, desde 2026-12-10) | `smvm` (la API además complementa los meses posteriores al último de la página) |
+>
+> Las cuatro planillas de 2026-12-10 entraron cuando apis.datos.gob.ar llevaba 5 días caída. Con
+> el nombre fechado (ISAC, IPI, centros de compras), `fuente` guarda la página del tema
+> (`indec.gob.ar/Nivel4/Tema/...`), que es fija; supermercados guarda la URL del .xlsx. Contra lo
+> guardado de la API dan el mismo número en todos los meses comunes, salvo los últimos de isac/ipi,
+> que el INDEC revisó. La desest oficial de isac/ipi sale de la misma planilla (re-estimada entera
+> cada mes, difiere hasta 0,55 % de la vieja de la API). Las ventas siguen en la unidad de siempre
+> (miles de pesos / pesos): la planilla publica millones y se reescala al cargar.
 >
 > El motivo, medido el 2026-09-10: sobre **611 meses solapados hay 0 discrepancias**, y el CSV va
 > **dos meses adelante** (traía 2026-05 y 2026-06 cuando la API todavía cortaba en 2026-04). Es el

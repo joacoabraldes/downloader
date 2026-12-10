@@ -165,7 +165,10 @@ Hoy hay DOS lugares. Los dos son SQL, no Python.
 
 - `schema_unified.sql:123,127` tiene comentarios viejos: escrituras_caba y ventas_combustibles SÍ se desestacionalizan.
 - El comentario de `[granos]` en el toml habla de un timeout de 120 s; en el código es 200 s.
-- `apis.datos.gob.ar` puede ir meses atrás del INDEC, y con una versión vieja del dato: pegarle a la API antes de dar un ETL por roto. Por eso en datos_gob los cuadros del INDEC de URL fija son primarios (`SERIES_CSV`: índice de salarios; `SERIES_XLS`: `balanmensual.xls` para expo/impo/saldo) y la API es respaldo.
+- `apis.datos.gob.ar` puede ir meses atrás del INDEC, y con una versión vieja del dato: pegarle a la API antes de dar un ETL por roto. Por eso en datos_gob los cuadros del INDEC de URL fija son primarios (`SERIES_CSV`: índice de salarios; `SERIES_XLS`: `balanmensual.xls` para expo/impo/saldo) y la API es respaldo. Desde el 2026-12-10
+  ninguna serie tiene la API de primaria: `smvm` sale de la página del Consejo del Salario
+  (`SERIES_HTML`, `source_html.py`) y la API además la complementa sólo con meses posteriores al
+  último de la página (`complemento_api`, `run._complemento_api`; API caída = aviso, no falla).
 - Una URL inexistente de INDEC devuelve HTML con 200: validar encabezado y cantidad de filas.
   `sh_isac.xls`, `sh_ipi_manufacturero.xls`, `sh_super.xls` y `sh_shopping.xls` son ese HTML (38.065 B).
   Los reales (desde 2026-12-10, primarios de isac/ipi/ventas en `SERIES_XLS`) llevan año o mes en

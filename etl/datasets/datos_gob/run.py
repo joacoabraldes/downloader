@@ -16,6 +16,10 @@ TRES fuentes, con prioridad explícita:
          ventas_centros_compras (y la desest oficial de isac e ipi, ver `cargar_desest_oficial`).
        - PDF (`source_pdf.py`, `config.SERIES_PDF`): ripte, de la Secretaría de Trabajo (la API
          vació esa serie en oct-2026).
+       - HTML (`source_html.py`, `config.SERIES_HTML`): smvm, de la página del Consejo del
+         Salario (desde el 2026-12-10; la API está caída desde el 2026-12-05). La página no
+         muestra todo el cronograma: la API COMPLEMENTA los meses posteriores al último de la
+         página (`complemento_api`, ver `_complemento_api`).
   2. API de series de tiempo (`source.py`, `config.SERIES_META`) — primaria para todo el resto y
      RESPALDO de las anteriores: cubre una serie del grupo 1 sólo si su cuadro no estuvo, y aun
      así NO pisa los meses que ya escribió el cuadro (ver `del_cuadro` en `main`).
@@ -63,7 +67,7 @@ import requests
 from psycopg2.extras import Json
 
 from etl.core import db, desest_params, report, seasonal
-from . import config, source, source_csv, source_indec_api, source_pdf, source_xls
+from . import config, source, source_csv, source_html, source_indec_api, source_pdf, source_xls
 
 
 def _mes(texto: str) -> dt.date:
@@ -318,6 +322,57 @@ def cargar_pdf(conn, rep, series, *, con_historia=frozenset(), desde=None,
                            "pdf Trabajo", con_historia=con_historia, desde=desde, force=force)
 
 
+def cargar_html(conn, rep, series, *, con_historia=frozenset(), desde=None,
+                force=False, ultimos=None) -> set[str]:
+    """Páginas HTML (`config.SERIES_HTML`): el SMVM del Consejo del Salario.
+
+    `fuente` es la página (fija); la resolución vigente y su link quedan en el log.
+    """
+    return _cargar_cuadros(conn, rep, series, config.SERIES_HTML, source_html.get_cuadro,
+                           "html Trabajo", con_historia=con_historia, desde=desde, force=force,
+                           ultimos=ultimos)
+
+
+def _complemento_api(conn, rep, serie: str, ultimo: dt.date, *, desde=None, force=False,
+                     protegidos=frozenset()) -> None:
+    """La API suma los meses POSTERIORES a `ultimo` de una serie que ya cubrió su cuadro.
+
+    Para cuadros que no muestran la serie entera hacia adelante (`complemento_api` en la config):
+    la página del SMVM corta en dic-2026 aunque la Res. 4/2026 fija hasta abr-2027. Sin esto,
+    con la página arriba la API no se consultaría nunca y un mes que sólo ella trae no entraría.
+
+    No pelea con el cuadro por construcción: nunca escribe un mes <= `ultimo` (el cuadro manda
+    ahí) ni uno de `protegidos` (fila vigente que ya vino del cuadro, por si la página un día
+    muestra menos meses que antes). Si después el cuadro publica esos meses, los escribe él.
+
+    La API caída o vacía es un AVISO y no una falla: la primaria ya cubrió la serie, y una API
+    muerta no tiene que poner roja cada corrida (lo está desde el 2026-12-05).
+    """
+    serie_id = config.SERIES_META[serie][0]
+    try:
+        filas, descartes = source.get_serie(serie_id)
+    except (requests.RequestException, ValueError) as e:
+        rep.info(f"AVISO {serie}: complemento de la API no disponible ({e}); quedan los meses "
+                 f"del cuadro, hasta {ultimo:%Y-%m}")
+        return
+    for d in descartes:
+        rep.info(f"{serie}: descartado -> {d}")
+    filas = [(f, v) for f, v in filas
+             if f > ultimo and (serie, f) not in protegidos and (not desde or f >= desde)]
+    if not filas:
+        rep.info(f"{serie}: la API no trae meses posteriores a {ultimo:%Y-%m} del cuadro")
+        return
+    for fecha, valor in filas:
+        rep.tally(db.insert_if_changed(
+            conn, table=config.TABLE, key_cols=config.KEY_COLS,
+            key_vals=[serie, fecha], value_cols=config.VALUE_COLS,
+            row={"valor": valor}, estado="definitivo",
+            fuente=source.url_serie(serie_id), force=force,
+        ))
+    rep.info(f"{serie:24} {len(filas):>4} meses  {filas[0][0]:%Y-%m}..{filas[-1][0]:%Y-%m}  "
+             f"ult={filas[-1][1]:g}  [complemento API, después del cuadro]")
+
+
 def _actual_por_mes(conn, series) -> dict[tuple[str, dt.date], tuple[str | None, str | None]]:
     """(serie, mes) -> (estado, fuente) de la fila que HOY muestra `etl_datos_gob_actual`."""
     with conn.cursor() as cur:
@@ -568,14 +623,25 @@ def main(argv=None) -> None:
         desest_cuadro: dict = {}
         cubiertas |= cargar_xls(conn, rep, series, desest=desest_cuadro, **kw)
         cubiertas |= cargar_pdf(conn, rep, series, **kw)
+        ultimos_html: dict[str, dt.date] = {}
+        de_html = cargar_html(conn, rep, series, ultimos=ultimos_html, **kw)
+        cubiertas |= de_html
+        # Cuadros que no muestran toda la serie hacia adelante: la API suma lo posterior.
+        complementar = [s for s in sorted(de_html)
+                        if config.SERIES_HTML[config.HTML_POR_SERIE[s]].get("complemento_api")
+                        and config.SERIES_META[s][0] is not None and s in ultimos_html]
         respaldo = [s for s in series if s not in cubiertas and s in config.CUADRO_POR_SERIE]
         # Meses que la fila vigente ya trae del cuadro primario: el respaldo NO los toca. Sin
         # esto, con la planilla caída la API volvería a escribir su versión VIEJA de 2022-2023
         # (difiere hasta 149 USD M por mes, ver SERIES_XLS): `insert_if_changed` la compara contra
         # el último 'definitivo', que es el del cuadro, ve un cambio y la inserta como la más
         # nueva. El respaldo existe para traer meses que el cuadro no tiene, no para revertirlo.
-        del_cuadro = {k for k, (_, fuente) in _actual_por_mes(conn, respaldo).items()
-                      if fuente in config.CUADRO_POR_SERIE[k[0]]} if respaldo else set()
+        vigilar = respaldo + complementar
+        del_cuadro = {k for k, (_, fuente) in _actual_por_mes(conn, vigilar).items()
+                      if fuente in config.CUADRO_POR_SERIE[k[0]]} if vigilar else set()
+        for serie in complementar:
+            _complemento_api(conn, rep, serie, ultimos_html[serie], desde=args.desde,
+                             force=args.force, protegidos=del_cuadro)
         for serie in series:
             if serie in cubiertas:
                 continue
