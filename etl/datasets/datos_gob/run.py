@@ -11,7 +11,9 @@ TRES fuentes, con prioridad explícita:
          de la API (`despues_de` en `_cargar_cuadros`, con aviso); si no la cubrió, el CSV la
          trae entera. En los dos casos no pisa los meses que la API ya escribió (`no_pisar`).
        - CSV (`source_csv.py`, `config.SERIES_CSV`): las 5 del índice de salarios e ipc_nacional.
-       - XLS (`source_xls.py`, `config.SERIES_XLS`): expo_total, impo_total y saldo_total.
+       - XLS (`source_xls.py`, `config.SERIES_XLS`): expo_total, impo_total y saldo_total;
+         desde el 2026-12-10 también isac, ipi_manufacturero, ventas_supermercados y
+         ventas_centros_compras (y la desest oficial de isac e ipi, ver `cargar_desest_oficial`).
        - PDF (`source_pdf.py`, `config.SERIES_PDF`): ripte, de la Secretaría de Trabajo (la API
          vació esa serie en oct-2026).
   2. API de series de tiempo (`source.py`, `config.SERIES_META`) — primaria para todo el resto y
@@ -325,7 +327,7 @@ def _actual_por_mes(conn, series) -> dict[tuple[str, dt.date], tuple[str | None,
 
 
 def cargar_xls(conn, rep, series, *, con_historia=frozenset(), desde=None,
-               force=False) -> set[str]:
+               force=False, desest=None) -> set[str]:
     """Carga las planillas .xls del INDEC (`config.SERIES_XLS`), fuente PRIMARIA de esas series.
 
     Mismo contrato que `_cargar_cuadros`: devuelve las series cubiertas, y una planilla caída es
@@ -353,6 +355,10 @@ def cargar_xls(conn, rep, series, *, con_historia=frozenset(), desde=None,
     distinto del que muestra hoy la vista, se inserta aunque el valor no haya cambiado. El caso
     inverso —un mes 'definitivo' de la API que la planilla marca provisorio— no lo necesita (no hay
     snapshot 'provisorio' previo, entra 'nuevo'), pero sí lo necesita si ya hubo uno.
+
+    `desest`: si se pasa un dict, se llena con {serie: (filas, fuente, archivo)} de las columnas
+    `desest` de las planillas leídas (la desest oficial de isac e ipi). No se escribe acá: es otro
+    carril, y lo escribe `cargar_desest_oficial`.
     """
     cubiertas: set[str] = set()
     for nombre, cuadro in config.SERIES_XLS.items():
@@ -360,8 +366,7 @@ def cargar_xls(conn, rep, series, *, con_historia=frozenset(), desde=None,
         if not pedidas:
             continue
         try:
-            por_serie, descartes = source_xls.get_cuadro(
-                cuadro["url"], cuadro["columnas"], cuadro["encabezados"], cuadro.get("unidad"))
+            por_serie, por_serie_desest, descartes, archivo = source_xls.get_cuadro(cuadro)
             vigente = _actual_por_mes(conn, pedidas)
             # Planilla vieja servida por una caché: pasa todas las validaciones de formato pero
             # termina antes de lo que ella misma ya cargó. Se rechaza entera, porque sus valores
@@ -379,8 +384,14 @@ def cargar_xls(conn, rep, series, *, con_historia=frozenset(), desde=None,
             rep.error(f"planilla '{nombre}' no disponible ({e}); "
                       f"caen a la API de respaldo: {', '.join(sorted(pedidas))}")
             continue
+        if archivo != cuadro["url"]:
+            rep.info(f"xls/{nombre}: {archivo}")
         for d in descartes:
             rep.info(f"xls/{nombre}: descartado -> {d}")
+        if desest is not None:
+            for serie, filas in por_serie_desest.items():
+                if serie in series and filas:
+                    desest[serie] = (filas, cuadro["url"], archivo)
         for serie in sorted(pedidas):
             filas = por_serie.get(serie) or []
             if not filas:
@@ -409,8 +420,13 @@ def cargar_xls(conn, rep, series, *, con_historia=frozenset(), desde=None,
     return cubiertas
 
 
-def cargar_desest_oficial(conn, series, *, desde=None) -> list[dict]:
+def cargar_desest_oficial(conn, series, *, desde=None, del_cuadro=None) -> list[dict]:
     """Baja las desestacionalizadas que publica el propio organismo (config.DESEST_OFICIAL).
+
+    `del_cuadro`: {serie: (filas, fuente, archivo)} que ya trajo una planilla del INDEC (ver
+    `cargar_xls`). Esas series salen de ahí y NO se piden a la API, que queda de respaldo: si la
+    planilla no estuvo, la serie no aparece en el dict y se baja de la API como antes. `fuente`
+    es la URL fija del cuadro (la página del tema), y el archivo leído va en `parametros`.
 
     Entran por el mismo carril que el X-13 propio —estado='desestacionalizado' bajo el slug de la
     serie base— para que caigan en `valor_desest` de la vista de consumo. Lo que las distingue es
@@ -424,15 +440,42 @@ def cargar_desest_oficial(conn, series, *, desde=None) -> list[dict]:
     `rep.info` dejaba las filas escritas sin aparecer en ningún contador de la corrida.
     """
     resultados: list[dict] = []
+    del_cuadro = del_cuadro or {}
+    nota = ("serie desestacionalizada publicada por el organismo; "
+            "no es una corrida X-13 de este repo")
     for serie, serie_id in config.DESEST_OFICIAL.items():
         if serie not in series:
             continue
-        try:
-            filas, descartes = source.get_serie(serie_id)
-        except Exception as e:
-            resultados.append(seasonal._result(serie, "error",
-                                               reason=f"bajando desest oficial {serie_id}: {e}"))
-            continue
+        if serie in del_cuadro:
+            filas, fuente, archivo = del_cuadro[serie]
+            params = Json({"origen": "indec", "cuadro": archivo, "nota": nota})
+            descartes = []
+        else:
+            try:
+                filas, descartes = source.get_serie(serie_id)
+            except Exception as e:
+                resultados.append(seasonal._result(serie, "error",
+                                                   reason=f"bajando desest oficial {serie_id}: {e}"))
+                continue
+            params = Json({"origen": "indec", "id_api": serie_id, "nota": nota})
+            fuente = source.url_serie(serie_id)
+            # Respaldo: no pisar los meses que ya escribió la planilla. Este carril es UPSERT, así
+            # que sin este filtro un día sin planilla devolvería toda la serie a la versión de la
+            # API (difiere en todos los meses, hasta 0,55 % en isac) y cambiaría `fuente`.
+            cuadros = config.CUADRO_POR_SERIE.get(serie, frozenset())
+            if cuadros:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        f"""select date from {config.TABLE}
+                            where serie = %s and estado = 'desestacionalizado'
+                              and fuente = any(%s)""",
+                        (serie, list(cuadros)))
+                    protegidos = {r[0] for r in cur.fetchall()}
+                antes = len(filas)
+                filas = [(f, v) for f, v in filas if f not in protegidos]
+                if antes != len(filas):
+                    print(f"  {serie} (desest oficial): respaldo API sin tocar "
+                          f"{antes - len(filas)} meses que ya trae la planilla")
         for d in descartes:
             print(f"  {serie} (desest oficial): descartado -> {d}")
         if desde:
@@ -441,10 +484,6 @@ def cargar_desest_oficial(conn, series, *, desde=None) -> list[dict]:
             resultados.append(seasonal._result(serie, "skipped",
                                                reason="desest oficial sin datos"))
             continue
-        params = Json({"origen": "indec", "id_api": serie_id,
-                       "nota": "serie desestacionalizada publicada por el organismo; "
-                               "no es una corrida X-13 de este repo"})
-        fuente = source.url_serie(serie_id)
         with conn.cursor() as cur:
             for fecha, valor in filas:
                 cur.execute(
@@ -490,6 +529,14 @@ def main(argv=None) -> None:
                  f"(config.py) y en el bloque [datos_gob] de etl/series_desest.toml. Va una sola: "
                  f"si el organismo publica la ajustada, sacarla del toml.")
 
+    # Una columna `desest` de una planilla es la desest OFICIAL de esa serie: tiene que estar en
+    # DESEST_OFICIAL, que es lo que el chequeo de arriba cruza contra el toml.
+    sin_oficial = sorted({s for c in config.SERIES_XLS.values() for s in c.get("desest", {}).values()}
+                         - set(config.DESEST_OFICIAL))
+    if sin_oficial:
+        ap.error(f"columna(s) `desest` en SERIES_XLS de serie(s) que no están en DESEST_OFICIAL: "
+                 f"{', '.join(sin_oficial)}")
+
     rep = report.Report("datos_gob", "run")
     rep.info(f"fuente: {source.BASE} | series: {len(series)}")
     conn = db.get_conn()
@@ -518,7 +565,8 @@ def main(argv=None) -> None:
                     if fuente in urls_indec_api} if de_indec_api else set()
         cubiertas |= cargar_csv(conn, rep, series, no_pisar=no_pisar, despues_de=despues_de,
                                 **kw)
-        cubiertas |= cargar_xls(conn, rep, series, **kw)
+        desest_cuadro: dict = {}
+        cubiertas |= cargar_xls(conn, rep, series, desest=desest_cuadro, **kw)
         cubiertas |= cargar_pdf(conn, rep, series, **kw)
         respaldo = [s for s in series if s not in cubiertas and s in config.CUADRO_POR_SERIE]
         # Meses que la fila vigente ya trae del cuadro primario: el respaldo NO los toca. Sin
@@ -559,7 +607,7 @@ def main(argv=None) -> None:
                 filas = [(f, v) for f, v in filas if (serie, f) not in del_cuadro]
                 if antes != len(filas):
                     rep.info(f"{serie}: respaldo API sin tocar {antes - len(filas)} meses que ya "
-                             f"trae el cuadro del INDEC")
+                             f"trae la fuente primaria")
                 if not filas:
                     rep.note(serie, "la API no trae ningún mes que no tenga ya el cuadro",
                              status="sin_cambios")
@@ -581,7 +629,8 @@ def main(argv=None) -> None:
         # en ese carril y sus upserts se cuentan ahí. `--force` no viaja: este camino siempre
         # upsertea, no tiene el fast-path de "si no cambió no escribas" que `--force` saltea.
         desest_oficial = ([] if args.no_desest
-                          else cargar_desest_oficial(conn, series, desde=args.desde))
+                          else cargar_desest_oficial(conn, series, desde=args.desde,
+                                                     del_cuadro=desest_cuadro))
         rep.summary()
 
         # X-13 sobre la serie REAL (ver la clave `view` en etl/series_desest.toml). A diferencia

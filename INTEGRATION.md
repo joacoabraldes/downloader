@@ -1109,13 +1109,16 @@ nunca las tablas `etl_icc` / `etl_icg`: son append-only y guardan un snapshot po
 **star-schema**, porque sus series **no comparten unidad**: conviven índices, dólares y pesos. La
 vista trae el nombre y la unidad ya unidos.
 
-> **Tres fuentes, con prioridad explícita.** Siete series salen de `apis.datos.gob.ar/series`.
-> Las otras ocho salen de **cuadros del INDEC**, y para ellas la API quedó como **respaldo**: sólo
-> entra si el cuadro no estuvo disponible, y aun así no pisa los meses que el cuadro ya escribió.
+> **Seis fuentes, con prioridad explícita.** Desde el 2026-12-10 las 22 salen de **cuadros del
+> organismo**; `apis.datos.gob.ar/series` (caída desde el 2026-12-05) no es primaria de ninguna.
+> Para 15 la API quedó como **respaldo**: sólo entra si el cuadro no estuvo disponible, y aun así
+> no pisa los meses que el cuadro ya escribió. Las 7 `ipim_*` no tienen respaldo.
 >
 > | cuadro | series |
 > |---|---|
+> | API REST del INDEC `api.indec.gob.ar/v1` (con token) | `ipc_nacional` (detrás, el CSV del IPC) y las 7 `ipim_*` (sin respaldo) |
 > | CSV `indec.gob.ar/ftp/cuadros/sociedad/indice_salarios.csv` | las cinco `indice_salarios_*` |
+> | CSV `indec.gob.ar/ftp/cuadros/economia/serie_ipc_divisiones.csv` | `ipc_nacional` (respaldo de la API del INDEC) |
 > | XLS `indec.gob.ar/ftp/cuadros/economia/balanmensual.xls` | `expo_total`, `impo_total`, `saldo_total` |
 >
 > El motivo, medido el 2026-09-10: sobre **611 meses solapados hay 0 discrepancias**, y el CSV va
@@ -1211,7 +1214,7 @@ where serie = 'ventas_supermercados' order by date;
 | `mes_base` | Mes cuya moneda expresa `valor_real` | si `valor_real` es NULL |
 | `deflactor_origen` | `publicado`, `proyectado` o `interpolado`: procedencia del índice de ese mes | si `valor_real` es NULL |
 | `deflactor` | `ipc_largo` (pesos constantes) o `uscpi_mensual` (dólares constantes) | si `valor_real` es NULL |
-| `desest_fuente` | `census x13` (corrida propia) o la URL de la serie oficial | si `valor_desest` es NULL |
+| `desest_fuente` | `census x13` (corrida propia) o la URL de la serie oficial (la página del cuadro del INDEC desde 2026-12-10; la de la API si el cuadro no estuvo) | si `valor_desest` es NULL |
 | `desest_parametros` | Parámetros del X-13, o `{"origen": "indec", ...}` si es la oficial | si `valor_desest` es NULL |
 
 Cada una tiene además su vista suelta: `etl_datos_gob_actual` (nominal),
@@ -1254,7 +1257,8 @@ Cada una tiene además su vista suelta: `etl_datos_gob_actual` (nominal),
 > select serie, date, valor_desest, desest_fuente, desest_parametros ->> 'origen'
 > from etl_datos_gob_completo
 > where valor_desest is not null and date = '2026-05-01';
-> --  isac        153.39  https://apis.datos.gob.ar/...ISAC_SIN_EDAD...   indec
+> --  isac        153.39  https://www.indec.gob.ar/Nivel4/Tema/3/3/42     indec
+> --              (antes del 2026-12-10: https://apis.datos.gob.ar/...ISAC_SIN_EDAD...)
 > --  expo_total 8762.65  census x13                                      (NULL, trae los params X-13)
 > ```
 >

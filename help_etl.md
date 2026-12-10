@@ -232,7 +232,7 @@ observación incremental real.
 
 ### `datos_gob`: umbral por serie
 
-En `datos_gob` un umbral de dataset no sirve. Son 15 series de organismos distintos, y el
+En `datos_gob` un umbral de dataset no sirve. Son 22 series de organismos distintos, y el
 `max(date)` del dataset es ciego por dos motivos:
 
 - `smvm` trae meses **futuros**: el salario mínimo se fija por decreto con meses de anticipación
@@ -256,10 +256,10 @@ observaciones por serie:
 | `ipc_nacional` | 42-44 días (jul visto 14-ago, ago visto 12-sep) | 90 |
 | las 7 `ipim_*` | sin medir (sumadas el 2026-11-13 con 2026-09); el INDEC las publica a mitad del mes siguiente, como el IPC | 90 |
 | `smvm` | 12 días; ago llegó a ~43 sin reemplazo (trae meses futuros) | 90 |
-| `isac`, `ipi_manufacturero` | 70 días (jul visto 09-sep) | 115 |
+| `isac`, `ipi_manufacturero` | 69 días (oct visto 09-dic en la planilla del INDEC; con la API eran 70) | 110 |
 | `expo_total`, `impo_total`, `saldo_total` | 48 días (ago visto 18-sep, el día del ICA, desde la planilla del INDEC) | 100 |
 | `ripte` | 74-75 días | 120 |
-| `ventas_supermercados`, `ventas_centros_compras` | 91 días | 140 |
+| `ventas_supermercados`, `ventas_centros_compras` | 85 días (sep visto 25-nov en la planilla del INDEC; con la API eran 91) | 130 |
 | los 5 `indice_salarios_*` | 101 días, cota superior (el CSV se sumó como fuente ese día) | 150 |
 
 El umbral sigue la misma cuenta: edad del label + 31 días de período + margen. La edad es la
@@ -273,6 +273,11 @@ lo levanta el mismo día; justo antes del ICA siguiente el último dato tiene ~8
 margen = 100. Con la API sola (julio visto 16-sep, 77 días) el umbral era 120. Bajarlo es a
 propósito: si la planilla se cae varias semanas y las series viven de la API de respaldo, que va
 ~4 semanas atrás, también salta por frescura, además de la falla que ya registra la corrida.
+
+`isac`, `ipi_manufacturero`, `ventas_supermercados` y `ventas_centros_compras` se miden contra
+sus planillas del INDEC, fuente primaria desde el 2026-12-10 (apis.datos.gob.ar caída desde el
+2026-12-05). La edad sale del `Last-Modified` de cada archivo. Los umbrales bajaron 5 y 10 días
+contra los de la API: con la planilla caída y la API de respaldo atrasada, también salta la frescura.
 
 Con `smvm` la edad es negativa mientras el último mes fijado esté en el futuro. La alarma salta
 si, pasado el cronograma, no aparece el decreto siguiente.

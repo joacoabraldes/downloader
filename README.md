@@ -153,7 +153,15 @@ dataset:
     (`indec.gob.ar/ftp/cuadros/economia/balanmensual.xls`), desde 1990-01: trae el mes el mismo
     día del ICA, cuando la API va ~4 semanas atrás y arrastra una versión vieja de 2016, 2017,
     2022 y 2023. Los meses que la planilla marca provisorios (`*`) o estimados (`e`) entran con
-    `estado='provisorio'`.
+    `estado='provisorio'`;
+  - `isac` (construcción), `ipi_manufacturero`, `ventas_supermercados` y
+    `ventas_centros_compras`, de **planillas del INDEC** desde el 2026-12-10, cuando
+    apis.datos.gob.ar llevaba 5 días caída (Cloudflare 522): Cuadro 1 de `sh_isac_<año>.xls` y de
+    `sh_ipi_manufacturero_<año>.xls` (serie original y, de la misma planilla, la desest oficial),
+    Cuadro 3 de `serie_supermercados.xlsx` y CuadroWEB_3 de `sh_compras_<mes>_<aa>.xls` (ventas a
+    precios corrientes, reescaladas de millones a la unidad que publicaba la API). Tres de los
+    cuatro archivos llevan año o mes en el nombre: se descubren en cada corrida desde la página
+    del tema en indec.gob.ar. El IPI marca 2023-2026 con `*`: entran `estado='provisorio'`.
 
   El resto entra con `estado='definitivo'`; la columna `fuente` dice por cuál entró cada fila. Es el único dataset **star-schema mensual**: sus series no comparten unidad
   (conviven índices, dólares y pesos), así que el nombre y la unidad viven en
@@ -165,8 +173,8 @@ dataset:
   `expo_total` / `impo_total` / `saldo_total`, porque estar en dólares no exime de deflactar.
   Las 2 de ventas y expo/impo se **desestacionalizan sobre esa serie real** (el saldo no: puede
   ser negativo, y su desest se deriva como expo − impo); `isac` e
-  `ipi_manufacturero` traen la **desestacionalizada oficial de INDEC** —no les corremos X-13
-  encima— y las columnas `desest_fuente` / `desest_parametros` dicen cuál de los dos orígenes es.
+  `ipi_manufacturero` traen la **desestacionalizada oficial de INDEC** —de su planilla, y la API de
+  respaldo; no les corremos X-13 encima— y las columnas `desest_fuente` / `desest_parametros` dicen cuál de los dos orígenes es.
   `etl_datos_gob_completo` devuelve los tres valores —nominal, real y desestacionalizado— en una
   sola fila.
 - **comex**: 18 **números índice** de comercio exterior del INDEC (ICA), **base 2004=100**, desde
@@ -190,11 +198,13 @@ dataset:
 > del mes de referencia, no al mes siguiente. **(2)** No se desestacionalizan: UTDT los publica
 > crudos, así que no hay referencia contra la cual calibrar X-13 (ver `etl/series_desest.toml`).
 
-> **datos_gob sigue sin scrapear un solo link.** Sumar una serie de la API es agregar una fila a
-> `SERIES_META` en su `config.py` — no se escribe código. El CSV del índice de salarios tampoco
-> scrapea, ni la planilla de comercio exterior: las URL de los cuadros son **fijas**, sin fecha en
-> el nombre, y por eso se los pudo poner de fuente primaria (`SERIES_CSV` y `SERIES_XLS` en el
-> mismo `config.py`). La evaluación de la fuente, incluido
+> **datos_gob scrapea lo mínimo.** Sumar una serie de la API es agregar una fila a
+> `SERIES_META` en su `config.py` — no se escribe código. El CSV del índice de salarios, la
+> planilla de comercio exterior y la de supermercados tienen URL **fija**, sin fecha en el nombre.
+> Las de ISAC, IPI y centros de compras llevan año o mes en el nombre, así que se lee la página del
+> tema y se toma el link que coincide con una regex (`archivo` en `SERIES_XLS`), como el PDF del
+> RIPTE. Ojo: `sh_isac.xls`, `sh_super.xls` y parecidos devuelven HTTP 200, pero con la página de
+> error del INDEC. La evaluación de la fuente, incluido
 > **por qué NO reemplaza a ninguno de los otros scrapers**, está en `docs/datos_gob_ar.md`.
 
 ### Series diarias (BCRA)

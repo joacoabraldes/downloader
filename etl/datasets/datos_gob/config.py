@@ -227,8 +227,12 @@ SERIES_META = {
 #
 # Sumar una serie a SERIES_META exige sumarla acá: `run.py` valida que estén las mismas.
 DIAS_MAX_DATO = {
-    "isac":                   115,  # jul visto 09-sep -> 70 d. 70 + 31 + margen
-    "ipi_manufacturero":      115,  # jul visto 09-sep -> 70 d. Mismo informe que isac
+    # ISAC e IPI: planilla del INDEC primaria desde el 2026-12-10 (ver SERIES_XLS). oct visto el
+    # 09-dic en la planilla (Last-Modified 18:51 UTC) -> 69 d; con la API era 70 d (jul visto
+    # 09-sep). Justo antes del informe siguiente el último dato tiene ~100 d. 69 + 31 + margen
+    # para un informe que se corra una semana. Antes 115, con la API de primaria.
+    "isac":                   110,
+    "ipi_manufacturero":      110,  # idem isac, mismo día de publicación
     # IPC: API del INDEC primaria y su CSV detrás, desde el 2026-11-02 (ver SERIES_INDEC_API y
     # SERIES_CSV). Las edades de abajo son las del CSV; la de la API todavía no se midió (el
     # 2026-11-02 ya traía 2026-09, igual que el CSV). El INDEC publica a mitad
@@ -255,8 +259,11 @@ DIAS_MAX_DATO = {
     "expo_total":             100,
     "impo_total":             100,  # idem expo_total, misma planilla
     "saldo_total":            100,  # idem expo_total, misma planilla
-    "ventas_supermercados":   140,  # jun visto 31-ago -> 91 d. 91 + 31 + margen
-    "ventas_centros_compras": 140,  # idem supermercados, mismo informe
+    # Supermercados y centros de compras: planilla del INDEC primaria desde el 2026-12-10 (ver
+    # SERIES_XLS). sep visto el 25-nov en las dos planillas (Last-Modified) -> 85 d; con la API
+    # era 91 d (jun visto 31-ago). 85 + 31 + margen. Antes 140, con la API de primaria.
+    "ventas_supermercados":   130,
+    "ventas_centros_compras": 130,  # idem supermercados, mismo día de publicación
     # RIPTE: PDF de la Secretaría de Trabajo primario desde el 2026-11-02 (ver SERIES_PDF). Las
     # edades medidas son de la API, cuando todavía publicaba: jun visto 15-ago (75 d), jul visto
     # 13-sep (74 d). 75 + 31 + margen. Se mantiene: la edad contra el PDF todavía no se midió, y
@@ -299,6 +306,10 @@ DIAS_MAX_DATO = {
 # INVARIANTE: una serie está acá o en el bloque [datos_gob] de series_desest.toml, nunca en los
 # dos. Las dos rutas escriben la misma fila (serie, date, estado='desestacionalizado') y el unique
 # index parcial deja una sola: la última en correr pisaría a la otra en silencio. `run.py` valida.
+#
+# PRIMERO EL CUADRO: si la planilla de SERIES_XLS de la serie trae la desest (`desest`), sale de
+# ahí y la API queda de respaldo, igual que para la serie observada (hoy isac e ipi, desde el
+# 2026-12-10). Una columna `desest` de una serie que no esté acá hace abortar `run.py`.
 DESEST_OFICIAL = {
     "isac": "33.2_ISAC_SIN_EDAD_0_M_23_56",              # "ISAC. Nivel General. Sin Estacionalidad"
     "ipi_manufacturero": "453.1_SERIE_DESEADA_0_0_24_58",  # "IPI Nivel General Serie Desestacionalizada"
@@ -449,8 +460,11 @@ CSV_POR_SERIE = {serie: nombre
                  for nombre, cuadro in SERIES_CSV.items()
                  for serie in cuadro["columnas"].values()}
 
-# Planillas .xls del INDEC. Mismo papel que SERIES_CSV —fuente PRIMARIA, la API de respaldo— para
-# las series del comercio exterior. Parser en `source_xls.py`.
+# Planillas .xls/.xlsx del INDEC. Mismo papel que SERIES_CSV —fuente PRIMARIA, la API de
+# respaldo— para las series del comercio exterior y, desde el 2026-12-10, isac, ipi y las dos de
+# ventas (ver su nota más abajo). Parser en `source_xls.py`; las claves opcionales de cada
+# cuadro (`hoja`, `col_anio`/`col_mes`/`col_fecha`, `titulo`, `escala`, `min_meses`, `desest`,
+# `archivo`) están explicadas en su docstring.
 #
 # POR QUÉ, con la medición del 2026-09-18: el INDEC publicó el ICA de agosto ese día a las 16:00
 # y la API seguía cortando en 2026-07. Con la API como primaria, agosto habría entrado recién
@@ -493,6 +507,103 @@ SERIES_XLS = {
         # Se valida contra el subencabezado de cada columna: si el INDEC cambiara de escala sin
         # tocar los títulos, todos los valores se correrían 1000x sin que nada lo note.
         "unidad": "Millones de dólares",
+    },
+    # ISAC, IPI manufacturero, supermercados y centros de compras: planillas del INDEC primarias
+    # desde el 2026-12-10. Hasta ese día salían SÓLO de la API, y apis.datos.gob.ar está caída
+    # desde el 2026-12-05 (Cloudflare 522 desde cualquier IP, no un bloqueo nuestro): las cuatro
+    # quedaron congeladas en 2026-09 (isac, ipi) y 2026-08 (las ventas).
+    #
+    # OJO CON LOS NOMBRES: sh_isac.xls, sh_ipi_manufacturero.xls, sh_super.xls y sh_shopping.xls
+    # devuelven HTTP 200, pero es la página HTML de error del INDEC (los cuatro, el mismo archivo
+    # de 38.065 bytes). Los archivos reales salen de las páginas de cada tema y TRES llevan el año
+    # o el mes en el nombre (sh_isac_2026.xls, sh_ipi_manufacturero_2026.xls,
+    # sh_compras_11_26.xls): por eso `url` es la página y `archivo` la regex del link (ver
+    # `source_xls.resolver_archivo`), como el PDF del RIPTE. En la base `fuente` guarda la página,
+    # que es fija; el archivo leído queda en el log. Supermercados tiene nombre fijo, y es .xlsx.
+    #
+    # Contra lo guardado en `etl_datos_gob_actual` (todo de la API), medido el 2026-12-10:
+    #
+    #   isac (Cuadro 1, serie original, col2):
+    #     meses comunes 177 (2012-01..2026-09), iguales (rel <= 1e-9) 176
+    #     2026-09                 : 168,666174 en la API, 168,666800 en la planilla (revisión)
+    #     sólo en la planilla     : 2026-10
+    #   ipi_manufacturero (Cuadro 1, serie original, col3):
+    #     meses comunes 129 (2016-01..2026-09), iguales 119
+    #     2025-10 y 2026-01..09   : revisiones, máx 0,186 (2026-09: 122,4367 API, 122,6224
+    #                               planilla, 0,15 %). La planilla marca 2023..2026 con '*' (sin
+    #                               leyenda en el Cuadro 1): esos 46 meses entran 'provisorio'
+    #     sólo en la planilla     : 2026-10
+    #   ventas_supermercados (Cuadro 3., ventas totales a precios corrientes, col1):
+    #     meses comunes 116 (2017-01..2026-08), iguales 116 (máx abs 0,002 miles de $, redondeo
+    #     de la API a 5 decimales; rel 6e-11). La planilla está en MILLONES: escala 1000
+    #     sólo en la planilla     : 2026-09
+    #   ventas_centros_compras (CuadroWEB_3, total del país, total, col1):
+    #     meses comunes 116, iguales 116 (máx abs 0,0001 $). Millones: escala 1e6
+    #     sólo en la planilla     : 2026-09
+    #
+    # El mismo dato, con la última revisión que la API no llegó a traer. Las ventas a precios
+    # corrientes son el concepto de los ids de la API (455.1_VENTAS_TOTLOS, 458.1_TOTALTAL); la
+    # planilla también trae precios constantes e índices, que NO son lo guardado.
+    #
+    # DESEST OFICIAL de isac e ipi (`desest`): la misma planilla trae la desestacionalizada
+    # oficial (col6 en ISAC, col7 en IPI), mismo concepto que 33.2_ISAC_SIN_EDAD y
+    # 453.1_SERIE_DESEADA de DESEST_OFICIAL. Contra lo guardado difiere en TODOS los meses: máx
+    # 1,01 (0,55 %) en isac y 0,25 (0,22 %) en ipi, sobre 177 y 129 meses. Es lo esperable: el
+    # INDEC re-estima la desest entera con cada mes nuevo, y la de la API es la de su última
+    # actualización. Entra por el mismo carril que la de la API (ver `cargar_desest_oficial`).
+    #
+    # `titulo` valida la base ('base 2004=100', la unidad de la dimensión) y la escala de las
+    # ventas; `encabezados` en tupla valida el subencabezado (ver source_xls).
+    "isac": {
+        "url": "https://www.indec.gob.ar/Nivel4/Tema/3/3/42",
+        "archivo": r"ftp/cuadros/economia/sh_isac_(?P<anio>\d{4})\.xls\b",
+        "hoja": "Cuadro 1",
+        "titulo": "base 2004=100",
+        "columnas": {2: "isac"},
+        "desest": {6: "isac"},
+        "encabezados": {2: ("Serie original", "ISAC nivel general"),
+                        6: ("Serie desestacionalizada (1)", "ISAC nivel general")},
+        "unidad": "Números índice",
+        "min_meses": 150,   # desde 2012-01
+    },
+    "ipi_manufacturero": {
+        "url": "https://www.indec.gob.ar/Nivel4/Tema/3/6/14",
+        "archivo": r"ftp/cuadros/economia/sh_ipi_manufacturero_(?P<anio>\d{4})\.xls\b",
+        "hoja": "Cuadro 1",
+        "titulo": "base 2004=100",
+        # col0 dice 'Período' y queda vacía; el año va en col1 y el mes en col2
+        "col_anio": 1,
+        "col_mes": 2,
+        "columnas": {3: "ipi_manufacturero"},
+        "desest": {7: "ipi_manufacturero"},
+        "encabezados": {3: ("Serie original", "Nivel general"),
+                        7: ("Serie desestacionalizada (1)", "Nivel general")},
+        "unidad": "Números índice",
+        "min_meses": 100,   # desde 2016-01
+    },
+    "supermercados": {
+        "url": "https://www.indec.gob.ar/ftp/cuadros/economia/serie_supermercados.xlsx",
+        "hoja": "Cuadro 3.",
+        "titulo": "en millones de pesos",
+        "col_fecha": 0,
+        "columnas": {1: "ventas_supermercados"},
+        "encabezados": {1: ("Ventas totales", "a precios corrientes")},
+        "unidad": "Millones de pesos",
+        "escala": 1_000,    # millones -> miles de pesos
+        "min_meses": 100,   # desde 2017-01
+    },
+    "centros_compras": {
+        "url": "https://www.indec.gob.ar/Nivel4/Tema/3/1/36",
+        # lista también sh_compras_10_19.xls (serie anterior): gana el de mayor (anio, mes)
+        "archivo": r"ftp/cuadros/economia/sh_compras_(?P<mes>\d{2})_(?P<anio>\d{2})\.xls\b",
+        "hoja": "CuadroWEB_3",
+        "titulo": "en millones de pesos",
+        "col_fecha": 0,
+        "columnas": {1: "ventas_centros_compras"},
+        "encabezados": {1: ("Total del país", "Total")},
+        "unidad": "Millones de pesos",
+        "escala": 1_000_000,  # millones -> pesos
+        "min_meses": 100,     # desde 2017-01
     },
 }
 

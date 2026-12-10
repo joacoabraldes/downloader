@@ -167,6 +167,10 @@ Hoy hay DOS lugares. Los dos son SQL, no Python.
 - El comentario de `[granos]` en el toml habla de un timeout de 120 s; en el código es 200 s.
 - `apis.datos.gob.ar` puede ir meses atrás del INDEC, y con una versión vieja del dato: pegarle a la API antes de dar un ETL por roto. Por eso en datos_gob los cuadros del INDEC de URL fija son primarios (`SERIES_CSV`: índice de salarios; `SERIES_XLS`: `balanmensual.xls` para expo/impo/saldo) y la API es respaldo.
 - Una URL inexistente de INDEC devuelve HTML con 200: validar encabezado y cantidad de filas.
+  `sh_isac.xls`, `sh_ipi_manufacturero.xls`, `sh_super.xls` y `sh_shopping.xls` son ese HTML (38.065 B).
+  Los reales (desde 2026-12-10, primarios de isac/ipi/ventas en `SERIES_XLS`) llevan año o mes en
+  el nombre: `archivo` (regex) + `url` = vista parcial del tema (`/Nivel4/Tema/3/3/42`; la de
+  `/indec/web/Nivel4-Tema-...` es la cáscara SPA sin links). Hrefs se resuelven contra la raíz.
 - Sin CI. Hay tests unitarios offline (`tests/`, stdlib `unittest`, sin red ni base; patentamientos y `etl.__main__._correr`). Correrlos SIN las variables de la base: `env -u POSTGRES_HOST -u POSTGRES_PORT -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_DB -u PGHOST -u PGPASSWORD -u DATABASE_URL .venv/bin/python -m unittest discover -s tests -t .`. El `.venv` no trae pytest. El resto se verifica contra la base y contra las planillas de referencia.
 - `python -m etl <ds> ...` con `POSTGRES_*` en el entorno ESCRIBE en la base (`_correr` registra en `etl_control_ejecucion`). Desde nov-2026 un `SystemExit` con código 0/None (`--help`) ya no registra nada; antes dejaba una fila `falla`. Igual: para mirar el uso o probar, no correr `python -m etl` contra producción.
 - patentamientos (microdatos DNRPA, ver README *La fuente de patentamientos*):
