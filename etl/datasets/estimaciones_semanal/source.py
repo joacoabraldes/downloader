@@ -239,7 +239,11 @@ def _cierra_cosecha(cols: list[Columna], valores: dict[int, float]) -> bool:
 
 def _pagina(page, informe: dt.date) -> Tabla | None:
     """Tabla de avance de una página (None si la página no es una)."""
-    words = page.extract_words()
+    # `extra_attrs=["size"]`: cortar la palabra también cuando cambia el cuerpo de letra. En el
+    # informe del 10-12-2026 (soja, pág. 29) 'SEMBRADA' (9,1 pt) y la semana '05/11' (7,9 pt)
+    # quedan a 2,06 pt, menos que la tolerancia de 3 pt de pdfplumber, y salían pegadas como
+    # 'SEMBRADA05/11': la semana se perdía y el rótulo del área no se reconocía.
+    words = page.extract_words(extra_attrs=["size"])
     lineas = _lineas(words)
     titulo = None
     i_titulo = None
