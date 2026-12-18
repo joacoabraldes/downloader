@@ -6,7 +6,7 @@
 -- `etl/initdb.py` la aplica AL FINAL, después de los schemas de los datasets, y si falta alguna de
 -- esas dos vistas aplica antes el schema de su dataset.
 --
--- LA vista para la app: los 29 datasets SIEMPRE, hayan corrido o no.
+-- LA vista para la app: los 32 datasets SIEMPRE, hayan corrido o no.
 --
 --   select * from etl_control_salud where estado <> 'ok';        -- el PROCESO esta roto
 --   select * from etl_control_salud where estado_dato <> 'ok';   -- la FUENTE dejo de publicar
@@ -158,6 +158,17 @@ with esperado(dataset, horas_max, dias_max_dato) as (values
                                      --   ya estaba el 10-dic) -> edad del label al publicar hasta
                                      --   ~42 d, y sigue envejeciendo un mes mas hasta el proximo:
                                      --   42 + 31 = 73 + margen = 80. UMBRAL ESTIMADO, no medido.
+    ('bcra_titular',    200, 115),   -- cron SEMANAL (miercoles) -> 168 h + margen, como los de MAGyP.
+                                     --   dato: `date` = ULTIMO dia del mes. El BCRA publica estos saldos
+                                     --   con ~2 meses de rezago (2026-09-30 ya estaba el 2026-12-10 ->
+                                     --   edad del label al publicar ~70 d); envejece un mes mas hasta el
+                                     --   proximo: 70 + 31 = 101 + margen = 115. UMBRAL ESTIMADO sobre una
+                                     --   sola observacion (2026-12-14), no medido: reajustar.
+    ('bcra_depositos',   80,  10),   -- cron L-V -> fin de semana ~72 h, como reservas_pasivos.
+                                     --   dato: dia habil real. El 2026-12-14 (lunes) el dep2026.xls
+                                     --   llegaba al 2026-12-09 (con feriados 7-8/12 en el medio): rezago
+                                     --   normal 2-3 dias habiles, +2 por finde, +2 por feriados = 7 +
+                                     --   margen = 10. UMBRAL ESTIMADO (2026-12-14), no medido.
     ('reservas_pasivos', 80,  11),   -- cron L-V 10:00 y 16:30 -> hueco max vie 16:30 a lun 10:00 ~65 h
                                      --   dato: 8 -> 11 el 16/08/2026, junto con el cambio de horario del cron.
                                      --   Medido sobre las 27 fechas de incremental real (descartando los lotes

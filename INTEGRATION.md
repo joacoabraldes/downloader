@@ -36,6 +36,7 @@ filas por `(serie, mes)`. Para consumir hay **dos vistas por dataset** que ya re
 | `datos_gob` | `etl_datos_gob` + dimensión `etl_datos_gob_series` | `etl_datos_gob_actual` (+ `_real` y `_completo`) | `etl_datos_gob_desest` (las 2 de ventas + las 2 de comercio exterior) |
 | `comex` | `etl_comex` + dimensión `etl_comex_series` | `etl_comex_actual` | `etl_comex_desest` (sólo las 6 de cantidad) |
 | `irfcl` | `etl_irfcl` + dimensión `etl_irfcl_series` | `etl_irfcl_actual` | — (stock a precio de mercado, no se desestacionaliza; `date` = último día del mes; `irfcl_total` = suma de los 5 componentes, no sumar el dataset) |
+| `bcra_titular` | `etl_bcra_titular` + catálogo `etl_bcra_titular_series` | `etl_bcra_titular_actual` | — (saldos a fin de mes, `date` = último día del mes; clave `id_variable` (en `series_actual`, `serie` = id como texto); TODO en ARS millones, también las ME; totales y componentes conviven) |
 | `compras_granos` | `etl_compras_granos` | `etl_compras_granos_actual` | — (semanal, no se desestacionaliza) |
 | `fob_granos` | `etl_fob_granos` | `etl_fob_granos_diario` / `etl_fob_granos_mensual` | — (diario, no se desestacionaliza) |
 | `embi` | `etl_embi` + dimensión `etl_embi_series` | `etl_embi_actual` | — (diario, no se desestacionaliza) |
@@ -82,6 +83,13 @@ en `series_actual` / `series_desest`.
 | `fob_granos` | `etl_fob_granos` | `etl_fob_granos_diario` | `etl_fob_granos_actual` | `series_diarias_actual` |
 | `embi` | `etl_embi` | `etl_embi_series` | `etl_embi_actual` | `series_diarias_actual` |
 | `ust` | `etl_ust` | — | `etl_ust_actual` | `series_diarias_actual` (`serie` = `'2y'`, `'5y'`, `'10y'`, `'30y'`) |
+| `bcra_depositos` | `etl_bcra_depositos` | `etl_bcra_depositos_series` | `etl_bcra_depositos_actual` | `series_diarias_actual` (mezcla ARS millones, USD millones y %: filtrar por `unidad`) |
+
+**Depósitos del Tesoro** (`etl/schema_tesoro.sql`): `tesoro_depositos` (mensual, `date` = fin de
+mes) y `tesoro_depositos_bcra_diaria`. "bancos" es TODO el sistema financiero (la API no separa
+bancos públicos de privados) y la administración central excluye a las entidades descentralizadas.
+Una pata ausente queda NULL y `total_ars`/`total_usd` sólo existen con las cuatro patas: nunca un
+total parcial. Los meses recientes tienen la pata BCRA pero no la de bancos (rezago ~2 meses).
 
 `fob_granos` tiene su propia sección más abajo (**`fob_granos` y el PRP de granos**): entra al
 carril diario por `etl_fob_granos_diario`, no por su `*_actual`, porque la tabla de hechos guarda

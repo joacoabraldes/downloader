@@ -16,13 +16,14 @@ DAILY_SCHEMA = Path(__file__).parent / "schema_daily.sql"
 CONTROL_SCHEMA = Path(__file__).parent / "schema_control.sql"
 CONTROL_SALUD_SCHEMA = Path(__file__).parent / "schema_control_salud.sql"
 ESTIMACIONES_SCHEMA = Path(__file__).parent / "schema_estimaciones.sql"
+TESORO_SCHEMA = Path(__file__).parent / "schema_tesoro.sql"
 # Datasets mensuales: gatean las vistas unificadas series_actual / series_desest.
 MONTHLY = ["granos", "cemento", "automotriz", "patentamientos", "transferencias", "acero",
            "aves", "leche", "bovinos", "demanda_energia", "hidrocarburos",
            "ventas_combustibles", "refinacion", "escrituras_caba", "icc", "icg", "datos_gob",
-           "comex", "irfcl"]
+           "comex", "irfcl", "bcra_titular"]
 # Datasets diarios: gatean la vista unificada series_diarias_actual (carril separado).
-DAILY = ["reservas_pasivos", "fob_granos", "embi", "ust"]
+DAILY = ["reservas_pasivos", "fob_granos", "embi", "ust", "bcra_depositos"]
 # Datasets semanales: sin vista unificada de carril (los de estimaciones entran a
 # `estimaciones_actual`, ver apply_estimaciones). Su grano no es comparable con el de las
 # otras series (compras_granos mezcla flujo semanal con acumulados de campaña; cot son posiciones
@@ -109,6 +110,25 @@ def apply_estimaciones(conn) -> bool:
     return apply_sql_file(conn, ESTIMACIONES_SCHEMA, "unificadas  -> estimaciones_actual")
 
 
+def apply_tesoro(conn) -> bool:
+    """Vistas tesoro_depositos / tesoro_depositos_bcra_diaria (`schema_tesoro.sql`).
+
+    Cruzan tres fuentes: etl_bcra_titular_actual, etl_reservas_pasivos_actual y public."A3500"
+    (ésta la carga otro repo). Se aplican al final de cualquier init-db, y sólo si existen las
+    tres: en una base sin alguna se saltean con aviso en vez de romper el init-db.
+    """
+    faltan = []
+    with conn.cursor() as cur:
+        for rel in ("etl_bcra_titular_actual", "etl_reservas_pasivos_actual", 'public."A3500"'):
+            cur.execute("select to_regclass(%s) is not null", (rel,))
+            if not cur.fetchone()[0]:
+                faltan.append(rel)
+    if faltan:
+        print(f"  tesoro      -> salteado: faltan {', '.join(faltan)}")
+        return False
+    return apply_sql_file(conn, TESORO_SCHEMA, "derivadas   -> tesoro_depositos / tesoro_depositos_bcra_diaria")
+
+
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(prog="etl init-db",
                                  description="Aplica los schema.sql a DATABASE_URL.")
@@ -141,6 +161,7 @@ def main(argv=None) -> None:
         if set(names) >= set(DAILY):
             apply_daily_unified(conn)
         apply_estimaciones(conn)
+        apply_tesoro(conn)
         # Al final: depende de la vista por serie de datos_gob (ver apply_control_salud).
         apply_control_salud(conn)
     finally:

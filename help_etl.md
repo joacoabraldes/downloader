@@ -91,6 +91,8 @@ Cada ETL corre en la ventana del mes en que su fuente publica, no todos los día
 |---|---|---|
 | `demanda_energia`, `bovinos`, `datos_gob` | todos los días | 80 h (cubre el fin de semana) |
 | `reservas_pasivos` | lunes a viernes | 80 h (cubre el fin de semana) |
+| `bcra_depositos` | lunes a viernes | 80 h (cubre el fin de semana) |
+| `bcra_titular` | miércoles | 200 h (una semana + margen) |
 | `compras_granos` | lunes a viernes | 80 h (cubre el fin de semana) |
 | `fob_granos` | lunes a viernes | 80 h (cubre el fin de semana) |
 | `embi` | lunes a viernes | 80 h (cubre el fin de semana) |
@@ -167,6 +169,8 @@ daría falsa alarma **todos los meses**.
 | `embi` | por serie: 1-2 días (hasta 5 un lunes antes de la corrida) **(estimado, no medido)** | 1 día hábil | por serie, 8 |
 | `cot` | 3-5 días (corte martes, publica viernes) **(estimado, no medido)** | 1 semana | 14 |
 | `reservas_pasivos` | 2-6 días, +3 desde el cambio de horario del cron (ver nota) | 1 día hábil | 11 |
+| `bcra_depositos` | 2-3 días hábiles (+finde, +feriados) **(estimado, no medido)** | 1 día hábil | 10 |
+| `bcra_titular` | ~70 días (`date` = último día del mes; 2026-09 visto el 2026-12-10) **(estimado, no medido)** | 1 mes | 115 |
 | `compras_granos` | 7-11 días | 7 días | 25 |
 | `estimaciones_agricolas` | `ultimo_dato` = fecha del release; sin calendario (vistos 2023-10, 2026-03, 2026-08) **(estimado, no medido)** | irregular | 210 |
 | `estimaciones_semanal` | `ultimo_dato` = fecha del último informe semanal (jueves) **(estimado, no medido)** | 1 semana | 21 |

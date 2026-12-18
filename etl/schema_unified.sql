@@ -87,7 +87,15 @@ create or replace view series_actual as
   -- onzas troy), y `irfcl_total` es la suma de los cinco componentes: no sumar el dataset. Sin
   -- X-13, asi que no tiene rama en series_desest.
   select 'irfcl'::text as dataset, serie, date, valor, estado, fuente, ingested_at
-    from etl_irfcl_actual;
+    from etl_irfcl_actual
+  union all
+  -- bcra_titular: saldos a FIN de mes (date = ultimo dia del mes, como irfcl) de prestamos y
+  -- depositos del sector publico por titular, todo en ARS millones (las ME tambien, en pesos).
+  -- `serie` = idVariable de la API como texto; el desarme (titular, moneda, tipo) esta en
+  -- etl_bcra_titular_actual. Totales y componentes conviven: no sumar el dataset. Sin X-13.
+  select 'bcra_titular'::text as dataset, id_variable::text as serie, date, valor, estado,
+         fuente, ingested_at
+    from etl_bcra_titular_actual;
 
 -- Serie desestacionalizada (X-13) de todos los datasets, un valor por serie/mes.
 -- `parametros` (jsonb) trae lo que se usó en la corrida X-13 (modo mult/add, metodo, etc.).

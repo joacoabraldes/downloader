@@ -14,6 +14,9 @@
 --
 -- ust: curva del Tesoro de EEUU en PORCENTAJE anual; `serie` = plazo en años + 'y' ('2y', '5y',
 -- '10y', '30y') y `date` = la columna `fecha` de etl_ust_actual.
+--
+-- bcra_depositos: `serie` = código de columna de la planilla depAAAA.xls (deptot*, deppub*,
+-- deppri*); unidad y rótulo en etl_bcra_depositos_actual.
 
 create or replace view series_diarias_actual as
   select 'reservas_pasivos'::text as dataset, cd_serie as serie, date, valor, estado, fuente, ingested_at
@@ -27,4 +30,9 @@ create or replace view series_diarias_actual as
   union all
   select 'ust'::text as dataset, tenor::text || 'y' as serie, fecha as date, tasa::double precision as valor,
          estado, fuente, ingested_at
-    from etl_ust_actual;
+    from etl_ust_actual
+  union all
+  -- bcra_depositos: depositos y obligaciones diarios (depAAAA.xls). Mezcla ARS millones, USD
+  -- millones y porcentajes: la unidad de cada `serie` esta en etl_bcra_depositos_actual.
+  select 'bcra_depositos'::text as dataset, serie, date, valor, estado, fuente, ingested_at
+    from etl_bcra_depositos_actual;

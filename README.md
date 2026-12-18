@@ -28,6 +28,7 @@ Census X-13** reutilizable. La base es un **Postgres** (en el servidor: `10.0.16
 | `datos_gob` | `etl_datos_gob` | — (la API trae 1965→) | **API oficial** `apis.datos.gob.ar/series` + **API REST INDEC** (`ipc_nacional` y 7 `ipim_*`, token) + **.csv/.xls INDEC** y **PDF Trabajo** (URLs fijas) |
 | `comex` | `etl_comex` | — (las planillas traen 2004→) | **2 .xls INDEC** (URLs fijas, `xlrd`) |
 | `irfcl` | `etl_irfcl` + dimensión `etl_irfcl_series` | FMI IRFCL 2006-07→2007-11 (`--all`) | **PDF BCRA** planilla IRFCL `tempMMAA.pdf` (2007-12→, pdfplumber); respaldo: **API IRFCL del FMI** (SDMX) |
+| `bcra_titular` | `etl_bcra_titular` + catálogo `etl_bcra_titular_series` | — (la API trae 1989-12→; primera corrida o `--all`) | **API Estadísticas Monetarias v4.0 del BCRA** (`idVariable` 199..318: préstamos y depósitos del sector público por titular; valores en ARS **millones** aunque la API diga "miles", ME también en pesos) |
 
 Las tablas están en formato **long** (una fila por `serie, date, estado`). Series por
 dataset:
@@ -219,6 +220,20 @@ Además de los datasets mensuales de arriba, hay un **carril diario** (`reservas
 | Comando | Tabla | Dimensión (nombres) | Fuente |
 |---|---|---|---|
 | `reservas_pasivos` | `etl_reservas_pasivos` | `etl_reservas_pasivos_series` | **.xls BCRA** `diar_bas.xls` (URL fija, `xlrd`) |
+| `bcra_depositos` | `etl_bcra_depositos` | `etl_bcra_depositos_series` | **.xls BCRA** `depAAAA.xls` (uno por año, 2000→; hojas Total_sectores, Sector_público, Sector_privado) |
+
+`bcra_depositos` reemplaza a `deposDownloaderPostgres.py` (downloaders_viejos), que hacía
+`str(fecha).rstrip('.0')` y perdía todos los días 10, 20 y 30. `serie` es el código de columna de
+la planilla (`deptot001`, `deppub049`, ...), estable de 2000 a 2026 (verificado comparando rótulos
+de los 400+ códigos en 2000, 2005, 2015, 2016 y 2026); el rótulo legible, sector, moneda y unidad
+se arman del encabezado. Cada corrida relee el año en curso (en enero también el anterior): el BCRA
+rectifica días ya publicados. Un año cuyo total ML+ME no cierra con ML + ME × tipo de cambio no se
+carga. Las tablas legacy `public."depSecPublico"` etc. no se tocan.
+
+Derivadas de BCRA (`etl/schema_tesoro.sql`, sin tabla propia): `tesoro_depositos` (mensual, fin de
+mes: depósitos de la administración central en el BCRA —8842/8843 de reservas_pasivos— y en el
+sistema financiero —210/230 de bcra_titular—, en pesos y en USD al A3500) y
+`tesoro_depositos_bcra_diaria` (pata BCRA diaria). Dependen también de `public."A3500"` (otro repo).
 
 `reservas_pasivos` trae las **37 series** del archivo *Información sobre reservas internacionales y
 principales pasivos del BCRA* (reservas en USD + principales pasivos en pesos + tipos de cambio),
@@ -440,6 +455,7 @@ etl/
   schema_unified.sql   vistas series_actual / series_desest (unen los datasets mensuales)
   schema_daily.sql     vista series_diarias_actual (une los datasets diarios: reservas_pasivos, fob_granos, embi, ust)
   schema_estimaciones.sql  vista estimaciones_actual (une las 4 fuentes de estimaciones de cultivos)
+  schema_tesoro.sql    vistas tesoro_depositos / tesoro_depositos_bcra_diaria (bcra_titular + reservas_pasivos + A3500)
   core/        db.py (conexión + insert/dedup genérico)  ·  seasonal.py (X-13)
                desest_params.py (lee el cuadro y arma los jobs de desest)
                window.py (ventana de meses del incremental)  ·  report.py (salida uniforme)
@@ -672,6 +688,12 @@ jueves (día 17 al 24) y el ICG un lunes (día 22 al 28).
 # dias_max_dato paso de 8 a 11. Para revertir: `15 19` + `30 20` y dias_max_dato a 8.
 0  10 *         * 1-5 /home/jmt/dev/downloader/scripts/run_etl.sh reservas_pasivos
 30 16 *         * 1-5 /home/jmt/dev/downloader/scripts/run_etl.sh reservas_pasivos
+# bcra_depositos (PROPUESTO, sin instalar al 2026-12-14): relee el depAAAA.xls del año (1 GET de
+# ~1,2 MB). El BCRA lo actualiza en días hábiles; 18:15 deja la tarde para que suba el día.
+15 18 *         * 1-5 /home/jmt/dev/downloader/scripts/run_etl.sh bcra_depositos
+# bcra_titular (PROPUESTO, sin instalar al 2026-12-14): semanal, miércoles. ~122 GET a
+# api.bcra.gob.ar con 1 s de pausa (~2,5 min); el dato sale con ~2 meses de rezago.
+0  12 *         * 3   /home/jmt/dev/downloader/scripts/run_etl.sh bcra_titular
 # Semanal (compras y DJVE de granos). Corre todos los dias habiles porque TODAVIA NO SABEMOS
 # el dia real de publicacion: la pagina dice "se actualiza los miercoles" pero no esta verificado.
 # Es idempotente y barato (baja ~4 paginas y re-lee las ultimas 3 semanas, con lo que ademas
