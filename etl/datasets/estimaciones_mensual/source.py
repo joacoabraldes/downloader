@@ -141,8 +141,11 @@ def _es_valor(t: str) -> bool:
 
 def _es_encabezado(t: str) -> bool:
     n = normalizar(t).strip(".")
+    # Mes pegado al año: "Nov2626" en la col3 del maní dic-2026 (errata de MAGyP por "Nov 26").
+    # Cuenta como encabezado para no tomarlo como prosa; la col3 no se valida por su mes.
+    pegado = re.match(r"^([a-z]{3,4})\d{2,4}$", n)
     return (n in ("campana", "vs") or n in MESES or bool(re.match(r"^\d{2}$", n))
-            or bool(_RE_CAMP_CORTA.match(n)))
+            or bool(_RE_CAMP_CORTA.match(n)) or bool(pegado and pegado.group(1) in MESES))
 
 
 def _anterior(camp: str) -> str:
