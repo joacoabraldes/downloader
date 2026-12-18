@@ -135,9 +135,30 @@ class Carga(unittest.TestCase):
         datos = {209: {D(2026, 8, 31): 1.0, D(2026, 9, 30): 2.0, D(2026, 7, 31): 3.0}}
         previos = {(209, D(2026, 8, 31)): 1.0, (209, D(2026, 7, 31)): 2.5}
         filas, cuenta = run.filas_a_cargar(datos, previos)
-        self.assertEqual(cuenta, {"nuevo": 1, "actualizado": 1, "sin_cambios": 1})
+        self.assertEqual(cuenta, {"nuevo": 1, "actualizado": 1, "sin_cambios": 1, "borrado": 0})
         self.assertEqual(filas, [(209, D(2026, 7, 31), 3.0), (209, D(2026, 9, 30), 2.0)])
+
+    def test_filas_a_cargar_borrado(self):
+        datos = {209: {D(2026, 8, 31): 1.0}, 210: {}}
+        previos = {(209, D(2026, 8, 31)): 1.0, (209, D(2026, 9, 30)): 2.0,
+                   (210, D(2026, 7, 31)): 5.0, (210, D(2026, 6, 30)): None,
+                   (210, D(2026, 10, 31)): 7.0}
+        # Octubre no cerró sumas (excluido): no es baja aunque falte en datos.
+        filas, cuenta = run.filas_a_cargar(datos, previos, excluir={D(2026, 10, 31)})
+        # 210 vino vacía entera: falla de la API, no borrado (lo informa el run).
+        self.assertEqual(filas, [(209, D(2026, 9, 30), None)])
+        self.assertEqual(cuenta, {"nuevo": 0, "actualizado": 0, "sin_cambios": 1, "borrado": 1})
 
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SerieVacia(unittest.TestCase):
+    def test_serie_entera_vacia_no_se_borra(self):
+        from etl.datasets.bcra_titular import run
+        import datetime as dt
+        f = dt.date(2026, 1, 31)
+        filas, cuenta = run.filas_a_cargar({209: {}}, {(209, f): 1.0})
+        self.assertEqual(filas, [])
+        self.assertEqual(cuenta["borrado"], 0)

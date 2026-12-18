@@ -51,7 +51,7 @@ comment on table etl_bcra_depositos is
 comment on column etl_bcra_depositos.id is 'Identificador interno de la fila (snapshot); sin significado de negocio';
 comment on column etl_bcra_depositos.serie is 'Código de columna de la planilla (fila 25): deptot* (Total_sectores), deppub* (Sector_público), deppri* (Sector_privado). Estable entre años (verificado 2000..2026); sector, moneda, unidad y rótulo en etl_bcra_depositos_series';
 comment on column etl_bcra_depositos.date is 'Fecha del dato (día hábil; saldo al cierre del día). Se parsea del AAAAMMDD de la planilla como entero: incluye los días 10, 20 y 30 que perdía el ETL viejo';
-comment on column etl_bcra_depositos.valor is 'Saldo en la unidad de etl_bcra_depositos_series.unidad: ARS millones (bloques total ML+ME y ML; el total convierte la ME a pesos con el tipo de cambio de referencia), USD millones (bloque ME) o porcentaje (deptot140..145, participación de entidades no informantes). Un 0 es un 0 publicado; celda vacía = sin fila. Datos provisorios: el BCRA los rectifica';
+comment on column etl_bcra_depositos.valor is 'Saldo en la unidad de etl_bcra_depositos_series.unidad: ARS millones (bloques total ML+ME y ML; el total convierte la ME a pesos con el tipo de cambio de referencia), USD millones (bloque ME) o porcentaje (deptot140..145, participación de entidades no informantes). Un 0 es un 0 publicado; celda vacía = sin fila; NULL = celda que tenía dato y la planilla releída trae vacía (baja: queda NULL como valor vigente en etl_bcra_depositos_actual). Datos provisorios: el BCRA los rectifica';
 comment on column etl_bcra_depositos.estado is 'Siempre ''definitivo'' (no hay otra marca en la planilla; las rectificaciones entran como filas nuevas con la misma clave: usar etl_bcra_depositos_actual)';
 comment on column etl_bcra_depositos.fuente is 'URL exacta del depAAAA.xls de donde salió el valor';
 comment on column etl_bcra_depositos.ingested_at is 'Momento de la carga; para (serie, date) vale la fila con ingested_at más reciente';
@@ -70,7 +70,7 @@ comment on column etl_bcra_depositos_series.actualizado_at is 'Última vez que u
 comment on view etl_bcra_depositos_actual is 'Depósitos y obligaciones DIARIOS del sistema financiero (planillas depAAAA.xls del BCRA, desde 1999-12-30): versión vigente por (serie, date) con el catálogo pegado. Mezcla unidades (ARS millones, USD millones, %): filtrar por unidad/moneda antes de agregar. No sumar series: los totales ya están (p.ej. deppub001 = depósitos totales del sector público no financiero en ML+ME, en pesos). Sector público = no financiero, sin apertura por titular (para eso, etl_bcra_titular_actual, mensual)';
 comment on column etl_bcra_depositos_actual.serie is 'Código de columna de la planilla (deptot*, deppub*, deppri*)';
 comment on column etl_bcra_depositos_actual.date is 'Fecha del dato (día hábil), no la de publicación';
-comment on column etl_bcra_depositos_actual.valor is 'Saldo vigente en la columna unidad';
+comment on column etl_bcra_depositos_actual.valor is 'Saldo vigente en la columna unidad. NULL = el BCRA vació una celda antes publicada';
 comment on column etl_bcra_depositos_actual.estado is 'Siempre ''definitivo''';
 comment on column etl_bcra_depositos_actual.fuente is 'URL del depAAAA.xls de donde salió el valor vigente';
 comment on column etl_bcra_depositos_actual.ingested_at is 'Momento de carga de la versión vigente';

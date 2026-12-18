@@ -37,9 +37,8 @@ FILA_DATOS = 26
 FILA_TITULO = 15            # título del bloque de moneda (español)
 FILAS_ROTULO = range(16, 25)  # encabezado en español, de lo general a lo particular
 COL_FECHA = 0
-# Total_sectores: participación de entidades no informantes (deptot140..145, en %) con su
-# propia columna de fecha.
-COL_FECHA_NO_INFORMANTES = 145
+# Total_sectores: la participación de entidades no informantes (deptot140..145, en %) tiene su
+# propia columna de fecha: el segundo dep000 de FILA_CODIGOS (lo ubica source.parse_hoja).
 
 # Primer año con el layout actual (dep2000.xls arranca el 1999-12-30). dep1999.xls es otra
 # planilla (Totales_diarios, 29 columnas): no se carga.

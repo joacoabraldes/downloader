@@ -10,7 +10,8 @@ columnas corridas), actualiza el catálogo y carga.
 
 Carga como embi: lee el último snapshot de las claves del rango de fechas del año, compara en
 memoria (`db._changed`) y manda nuevas y cambiadas por un solo `bulk_insert` (~100.000 filas
-por año: `insert_if_changed` serían 100.000 SELECT+COMMIT).
+por año: `insert_if_changed` serían 100.000 SELECT+COMMIT, y además no escribe NULL). Una
+celda que se vació dentro del rango del año releído entra como snapshot con valor NULL.
 
 Sin X-13: son saldos diarios.
 
@@ -48,8 +49,15 @@ def _previos(conn, desde: dt.date, hasta: dt.date) -> dict[tuple[str, dt.date], 
 
 def comparar(datos: dict[str, dict[dt.date, float]],
              previos: dict[tuple[str, dt.date], float | None], *, force: bool = False):
-    """(filas (serie, fecha, valor) nuevas o cambiadas, conteo por status)."""
-    filas, cuenta = [], {"nuevo": 0, "actualizado": 0, "sin_cambios": 0}
+    """(filas (serie, fecha, valor) nuevas, cambiadas o borradas, conteo por status).
+
+    Misma semántica que `db.insert_if_changed` (append-only, dedup contra el último snapshot de
+    la clave), pero en memoria y para un solo `bulk_insert`. Además, una clave de `previos` con
+    valor vigente no nulo que la planilla ya no trae (celda vacía) entra como snapshot con valor
+    NULL ("borrado"): si no, el valor viejo quedaría vigente para siempre. `previos` tiene que
+    venir acotado al rango de fechas de una planilla parseada entera (ver `procesar_anio`).
+    """
+    filas, cuenta = [], {"nuevo": 0, "actualizado": 0, "sin_cambios": 0, "borrado": 0}
     for serie in sorted(datos):
         for f in sorted(datos[serie]):
             v = datos[serie][f]
@@ -62,6 +70,14 @@ def comparar(datos: dict[str, dict[dt.date, float]],
                 cuenta["sin_cambios"] += 1
                 continue
             filas.append((serie, f, v))
+    for (serie, f), v in sorted(previos.items()):
+        # Serie entera vacía en esta lectura: no es un borrado de celdas sino una falla de
+        # la fuente (respuesta vacía, código renombrado); no se marca, la informa el run.
+        if not datos.get(serie):
+            continue
+        if v is not None and f not in datos.get(serie, {}):
+            cuenta["borrado"] += 1
+            filas.append((serie, f, None))
     return filas, cuenta
 
 
@@ -119,16 +135,23 @@ def procesar_anio(conn, anio: int, *, rep, force: bool, hoy: dt.date) -> None:
         actualizar_catalogo(conn, cat, anio, {v: k for k, v in config.HOJAS.items()})
 
     previos = _previos(conn, fechas[0], fechas[-1])
+    vacias = sorted({c for c, _ in previos if not datos.get(c)})
+    if vacias:
+        rep.error(f"{anio}: {len(vacias)} series con datos en la base vinieron vacías en la "
+                  f"planilla: {vacias[:10]}; no se marcan como borradas")
     filas, cuenta = comparar(datos, previos, force=force)
     db.bulk_insert(conn, table=config.TABLE,
                    cols=["serie", "date", "valor", "estado", "fuente"],
                    rows=[(s, f, v, config.ESTADO, u) for s, f, v in filas])
     for status, n in cuenta.items():
+        if status == "borrado":
+            rep.sumar("desaparecidas", n)
+            continue
         for _ in range(n):
             rep.tally(status)
     rep.info(f"{anio}: {len(fechas)} días {fechas[0]}..{fechas[-1]}, {len(datos)} series | "
              f"nuevos={cuenta['nuevo']} actualizados={cuenta['actualizado']} "
-             f"sin_cambios={cuenta['sin_cambios']}")
+             f"sin_cambios={cuenta['sin_cambios']} borrados={cuenta['borrado']}")
 
 
 def main(argv=None) -> None:

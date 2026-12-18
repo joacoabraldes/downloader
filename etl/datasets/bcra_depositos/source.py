@@ -235,9 +235,16 @@ def parse_hoja(g: Grilla, sector: str):
     ncols = [c for c, _ in cols]
     rot = rotulos(g, ncols)
     tit = titulos(g, ncols)
-    col_fecha_ni = (config.COL_FECHA_NO_INFORMANTES
-                    if str(g.valor(config.FILA_CODIGOS, config.COL_FECHA_NO_INFORMANTES)
-                           ).strip() == "dep000" else None)
+    # Columna de fecha propia del bloque de no informantes: el segundo dep000 de la fila de
+    # códigos (hoy la 145, pero se busca para no leer esos % contra la fecha principal si el
+    # BCRA corre columnas).
+    fechas_dep000 = [c for c in range(g.ncols)
+                     if str(g.valor(config.FILA_CODIGOS, c)).strip() == "dep000"]
+    col_fecha_ni = fechas_dep000[1] if len(fechas_dep000) > 1 else None
+    if col_fecha_ni is None and any(
+            "no informantes" in f"{tit[c]} {rot[c] or ''}".lower() for c in ncols):
+        raise FormatoInesperado(f"{sector}: hay columnas de no informantes pero no su "
+                                "columna de fecha (segundo dep000 en la fila 25)")
 
     datos: dict[str, dict[dt.date, float]] = {cod: {} for cod in codigos}
     tc: dict[dt.date, float] = {}

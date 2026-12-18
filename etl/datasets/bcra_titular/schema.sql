@@ -59,7 +59,7 @@ comment on table etl_bcra_titular is
 comment on column etl_bcra_titular.id is 'Identificador interno de la fila (snapshot); sin significado de negocio';
 comment on column etl_bcra_titular.id_variable is 'idVariable de la API del BCRA (199..318); qué mide cada una está en etl_bcra_titular_series';
 comment on column etl_bcra_titular.date is 'Fecha de referencia: ÚLTIMO día del mes (saldo a fin de mes), NO la fecha de publicación (el BCRA publica con ~2 meses de rezago)';
-comment on column etl_bcra_titular.valor is 'Saldo en ARS MILLONES, también en las series de moneda extranjera (ME), que vienen convertidas a pesos. La API rotula "En miles de ARS" pero el valor está en millones. Un 0 es un 0 publicado; un mes sin dato no tiene fila';
+comment on column etl_bcra_titular.valor is 'Saldo en ARS MILLONES, también en las series de moneda extranjera (ME), que vienen convertidas a pesos. La API rotula "En miles de ARS" pero el valor está en millones. Un 0 es un 0 publicado; un mes sin dato no tiene fila. NULL = la API dejó de devolver un mes que antes publicaba (baja dentro de la ventana releída): en etl_bcra_titular_actual queda NULL como valor vigente';
 comment on column etl_bcra_titular.estado is 'Siempre ''definitivo''. Las revisiones del BCRA entran como filas nuevas con la misma clave: usar etl_bcra_titular_actual';
 comment on column etl_bcra_titular.fuente is 'URL del endpoint de la serie en la API (https://api.bcra.gob.ar/estadisticas/v4.0/monetarias/{id})';
 comment on column etl_bcra_titular.ingested_at is 'Momento de la carga; para (id_variable, date) vale la fila con ingested_at más reciente';
@@ -85,7 +85,7 @@ comment on column etl_bcra_titular_series.actualizado_at is 'Última vez que la 
 comment on view etl_bcra_titular_actual is 'Préstamos y depósitos del sector público no financiero en el sistema financiero (todas las entidades, la API no separa bancos públicos de privados), por tipo de titular, saldo a fin de mes: versión vigente por (id_variable, date) con el catálogo pegado. ARS MILLONES en todas las series, incluidas las ME. No sumar series entre sí: gobiernos_total ya suma nación+provincias+municipios+corporaciones, y tipo_deposito=total ya suma los cuatro tipos';
 comment on column etl_bcra_titular_actual.id_variable is 'idVariable de la API del BCRA (199..318)';
 comment on column etl_bcra_titular_actual.date is 'Fecha de referencia: ÚLTIMO día del mes, NO la fecha de publicación';
-comment on column etl_bcra_titular_actual.valor is 'Saldo vigente en ARS MILLONES (también las ME, convertidas a pesos por el BCRA)';
+comment on column etl_bcra_titular_actual.valor is 'Saldo vigente en ARS MILLONES (también las ME, convertidas a pesos por el BCRA). NULL = el BCRA dio de baja un dato antes publicado';
 comment on column etl_bcra_titular_actual.estado is 'Siempre ''definitivo''';
 comment on column etl_bcra_titular_actual.fuente is 'URL del endpoint de la serie en la API';
 comment on column etl_bcra_titular_actual.ingested_at is 'Momento de carga de la versión vigente';

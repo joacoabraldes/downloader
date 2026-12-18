@@ -133,6 +133,34 @@ class ParseHoja(unittest.TestCase):
             source.parse_hoja(self.g, "publico")
 
 
+class NoInformantes(unittest.TestCase):
+    """Columnas % de no informantes con su propia fecha (segundo dep000), ubicada por código."""
+
+    def grilla(self, con_fecha_ni: bool) -> source.Grilla:
+        celdas = [[""] * 6 for _ in range(26)]
+        celdas[15][1] = TIT_TOT.replace("SECTOR PUBLICO", "TOTAL")
+        celdas[17][1] = "Depósitos"
+        celdas[18][1] = "Total"
+        celdas[15][4] = "Participación de entidades no informantes en moneda nacional"
+        celdas[17][4] = "% no informantes"
+        celdas[25] = ["dep000", "deptot001", "", "dep000" if con_fecha_ni else "", "deptot140",
+                      "dep218"]
+        celdas += [[20260929.0, 100.0, "", 20260929.0, 1.5, 1.0],
+                   [20260930.0, 110.0, "", 20260929.0, 1.6, 1.0]]
+        return source.Grilla(celdas, [])
+
+    def test_fecha_propia(self):
+        datos, cat, _ = source.parse_hoja(self.grilla(True), "total")
+        self.assertEqual(datos["deptot001"], {D(2026, 9, 29): 100.0, D(2026, 9, 30): 110.0})
+        # El 30/9 la fecha propia no coincide con la de la fila: no se toma.
+        self.assertEqual(datos["deptot140"], {D(2026, 9, 29): 1.5})
+        self.assertEqual(cat["deptot140"]["unidad"], "porcentaje")
+
+    def test_sin_fecha_propia_falla(self):
+        with self.assertRaises(source.FormatoInesperado):
+            source.parse_hoja(self.grilla(False), "total")
+
+
 class Corrida(unittest.TestCase):
     def test_anios(self):
         self.assertEqual(run.anios_a_correr(vacia=False, todo=False, anios=None,
@@ -148,8 +176,33 @@ class Corrida(unittest.TestCase):
         datos = {"deppub001": {D(2026, 9, 29): 1.0, D(2026, 9, 30): 2.0}}
         filas, cuenta = run.comparar(datos, {("deppub001", D(2026, 9, 29)): 1.0})
         self.assertEqual(filas, [("deppub001", D(2026, 9, 30), 2.0)])
-        self.assertEqual(cuenta, {"nuevo": 1, "actualizado": 0, "sin_cambios": 1})
+        self.assertEqual(cuenta, {"nuevo": 1, "actualizado": 0, "sin_cambios": 1, "borrado": 0})
+
+    def test_comparar_cambio_y_borrado(self):
+        datos = {"deppub001": {D(2026, 9, 29): 1.5}}
+        previos = {("deppub001", D(2026, 9, 29)): 1.0, ("deppub001", D(2026, 9, 30)): 2.0,
+                   ("deppub009", D(2026, 9, 29)): 3.0,
+                   ("deppub012", D(2026, 9, 29)): None}   # ya borrado: no se repite
+        filas, cuenta = run.comparar(datos, previos)
+        self.assertEqual(filas, [("deppub001", D(2026, 9, 29), 1.5),
+                                 ("deppub001", D(2026, 9, 30), None)])
+        # deppub009 no vino entera: falla de la fuente, no borrado (lo informa el run).
+        self.assertEqual(cuenta, {"nuevo": 0, "actualizado": 1, "sin_cambios": 0, "borrado": 1})
+        # Un dato que reaparece tras el borrado vuelve como actualizado.
+        filas, cuenta = run.comparar({"deppub012": {D(2026, 9, 29): 4.0}},
+                                     {("deppub012", D(2026, 9, 29)): None})
+        self.assertEqual((filas, cuenta["actualizado"]), ([("deppub012", D(2026, 9, 29), 4.0)], 1))
 
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SerieVacia(unittest.TestCase):
+    def test_serie_entera_vacia_no_se_borra(self):
+        from etl.datasets.bcra_depositos import run
+        import datetime as dt
+        f = dt.date(2026, 1, 31)
+        filas, cuenta = run.comparar({'dep001': {}}, {('dep001', f): 1.0})
+        self.assertEqual(filas, [])
+        self.assertEqual(cuenta["borrado"], 0)
